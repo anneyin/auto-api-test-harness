@@ -119,6 +119,8 @@ def register(subparsers: Any) -> None:
     _add_common_flags(p_run)
     p_run.set_defaults(func=_cmd_run)
 
+    from .flow import register_flow
+    register_flow(sub)
     agent_p.set_defaults(func=lambda _a: (agent_p.print_help(), 2)[1])
 
 

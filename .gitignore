@@ -30,3 +30,6 @@ dist/
 build/
 .DS_Store
 web/node_modules/
+
+# Qoder 工作区元数据（知识库卡片等本地生成物），不入库
+.qoder/
