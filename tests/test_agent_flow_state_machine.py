@@ -7,6 +7,7 @@
    TEST_FAILURE 计重试，超过 FlowBudget.max_retries 即中止。
 4. ``transition`` 纯函数：无 I/O、不改入参、同输入同输出。
 5. ``ah agent loop <project> --requirement ... [--yes]`` CLI 离线集成。
+6. 中止路径（确认被拒 / 作者失败 / 重试超预算）同样落盘 flow.json，保留失败证据。
 """
 
 from __future__ import annotations
@@ -231,7 +232,7 @@ def test_run_flow_declined_at_confirmation_never_calls_author(tmp_path):
 
     assert result.state == FlowState(phase=Phase.ABORTED)
     assert result.history == (Phase.ANALYZE, Phase.AWAIT_CONFIRM, Phase.ABORTED)
-    assert result.proposal is None and result.executions == () and result.report_path is None
+    assert result.proposal is None and result.executions == ()
     assert calls == [] and model.calls == []
 
 
@@ -327,11 +328,46 @@ def test_run_flow_aborts_once_retry_budget_is_exceeded(tmp_path, outcome):
     assert len(calls) == 3
     assert len(model.calls) == 1
     assert result.proposal == _PROPOSAL
-    assert result.report_path is None
     assert result.reason == outcome.summary
 
 
-# ---------- 5. CLI：ah agent loop ----------
+# ---------- 5. 中止路径同样落盘 flow.json ----------
+
+
+def test_run_flow_declined_at_confirmation_writes_aborted_report(tmp_path):
+    project = _project(tmp_path)
+    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}])
+
+    result = run_flow(project, REQUIREMENT, model=model, confirm=lambda _a: False)
+
+    assert result.report_path.is_file()
+    report = json.loads(result.report_path.read_text(encoding="utf-8"))
+    assert report["phase"] == "ABORTED"
+    assert report["errors"] == []
+    assert report["history"] == ["ANALYZE", "AWAIT_CONFIRM", "ABORTED"]
+
+
+def test_run_flow_budget_exhausted_report_keeps_test_failure(tmp_path):
+    project = _project(tmp_path)
+    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}])
+    outcome = ExecutionResult(failed=1, failures=("proj::test_a",), summary="1 failed")
+    calls, execute = _executor(outcome)
+
+    result = run_flow(
+        project, REQUIREMENT, model=model, confirm=_accept, execute=execute
+    )
+
+    assert len(calls) == 3
+    assert result.report_path.is_file()
+    report = json.loads(result.report_path.read_text(encoding="utf-8"))
+    assert report["phase"] == "ABORTED"
+    assert report["errors"] == ["TEST_FAILURE"] * 3
+    assert report["retries"] == 2
+    assert report["reason"] == outcome.summary
+    assert len(report["executions"]) == 3
+
+
+# ---------- 6. CLI：ah agent loop ----------
 
 
 def test_cli_agent_loop_runs_offline_end_to_end(monkeypatch, capsys):

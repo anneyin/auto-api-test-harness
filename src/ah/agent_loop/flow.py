@@ -10,6 +10,10 @@ ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE
   ``TEST_FAILURE`` 计入重试，超过 ``FlowBudget.max_retries`` 即中止。
 - CLI 退出码：``0`` = DONE；``2`` = ANALYZE 后确认被拒（含非交互 stdin，无 errors）；
   ``3`` = 带 errors 中止（不可重试错误，或 TEST_FAILURE 重试超预算）。
+- 任何出口都会落盘 ``report/agent_flow/flow.json``（含 ABORTED），保留 errors / retries /
+  reason / executions 作为失败证据。
+- ANALYZE / VERIFY 各产出一份交接产物（``_analysis.md`` / ``_verification.md``）；
+  ``validate_analysis`` 返回违规时停在 AWAIT_CONFIRM，不进入 AUTHOR。
 """
 
 from __future__ import annotations
@@ -30,6 +34,15 @@ from ah.evolution import load_project_cases, resolve_project_dir
 from ah.harness.loader import Case
 from ah.harness.tools import HarnessToolContext
 
+from .artifacts import (
+    AnalysisArtifact,
+    CaseAction,
+    StepPlan,
+    VerificationArtifact,
+    render_analysis_md,
+    render_verification_md,
+    validate_analysis,
+)
 from .loop import AgentLoopRunner
 from .runtime import build_model
 
@@ -189,6 +202,7 @@ def run_flow(
     model: Optional[Model] = None,
     confirm: Optional[Callable[[Analysis], bool]] = None,
     execute: Optional[Callable[[Analysis], ExecutionResult]] = None,
+    build_analysis: Optional[Callable[[Analysis], AnalysisArtifact]] = None,
 ) -> FlowResult:
     """按状态机跑完整闭环；``confirm`` 是全流程唯一的确认点（``auto_yes`` 直接放行）。"""
     analysis = analyze(project, requirement)
@@ -201,10 +215,24 @@ def run_flow(
         return nxt
 
     state = step(state, FlowEvent.ANALYZE_DONE)
+    artifact = (build_analysis or _build_analysis_artifact)(analysis)
+    _write_analysis_artifact(analysis, artifact)
+    violations = validate_analysis(artifact)
+    if violations:
+        return _write_report(
+            FlowResult(
+                state=state,
+                analysis=analysis,
+                history=tuple(history),
+                reason="analysis contract violations: " + "; ".join(violations),
+            )
+        )
     decide = confirm or _confirm_from_terminal
     if not (auto_yes or decide(analysis)):
         state = step(state, FlowEvent.REJECT)
-        return FlowResult(state=state, analysis=analysis, history=tuple(history))
+        return _write_report(
+            FlowResult(state=state, analysis=analysis, history=tuple(history))
+        )
     state = step(state, FlowEvent.CONFIRM)
 
     ctx = _build_context(analysis)
@@ -220,11 +248,13 @@ def run_flow(
     )
     if res.status != "completed":
         state = step(state, ErrorClass.ARCH_VIOLATION)
-        return FlowResult(
-            state=state,
-            analysis=analysis,
-            history=tuple(history),
-            reason=res.degraded_reason or res.status,
+        return _write_report(
+            FlowResult(
+                state=state,
+                analysis=analysis,
+                history=tuple(history),
+                reason=res.degraded_reason or res.status,
+            )
         )
     proposal = res.output
     state = step(state, FlowEvent.AUTHOR_DONE)
@@ -240,6 +270,12 @@ def run_flow(
         state = step(
             state, FlowEvent.VERIFY_PASSED if verified else ErrorClass.TEST_FAILURE
         )
+        _write_verification_artifact(
+            analysis,
+            _build_verification_artifact(
+                analysis, state, execution, attempt=len(executions)
+            ),
+        )
         if state.phase is Phase.ABORTED:
             reason = execution.summary or "no test executed"
 
@@ -254,13 +290,15 @@ def run_flow(
                 executions=tuple(executions),
             )
         )
-    return FlowResult(
-        state=state,
-        analysis=analysis,
-        history=tuple(history),
-        proposal=proposal,
-        executions=tuple(executions),
-        reason=reason,
+    return _write_report(
+        FlowResult(
+            state=state,
+            analysis=analysis,
+            history=tuple(history),
+            proposal=proposal,
+            executions=tuple(executions),
+            reason=reason,
+        )
     )
 
 
@@ -288,6 +326,97 @@ def _build_context(analysis: Analysis) -> HarnessToolContext:
         drafts_dir=analysis.project_dir / "drafts",
         report_dir=analysis.project_dir / "report",
     )
+
+
+def _case_target(case: Case) -> str:
+    method = str(case.request.get("method", "GET")).upper()
+    return f"{method} {case.request.get('path', '')}".strip()
+
+
+def _code_context(analysis: Analysis) -> str:
+    return "\n".join(f"- {c.name}: {_case_target(c)}" for c in analysis.cases) or "（无）"
+
+
+def _build_analysis_artifact(analysis: Analysis) -> AnalysisArtifact:
+    """确定性构造 ANALYZE 交接产物：现有用例全部 REUSE，需求本身记一条 NEW。"""
+    steps: list[StepPlan] = []
+    reuse_plan: dict[str, list[str]] = {action.value: [] for action in CaseAction}
+    for case in analysis.cases:
+        steps.append(
+            StepPlan(
+                step=len(steps) + 1,
+                target=_case_target(case),
+                action=CaseAction.REUSE,
+                existing=case.name,
+            )
+        )
+        reuse_plan[CaseAction.REUSE.value].append(case.name)
+    steps.append(
+        StepPlan(
+            step=len(steps) + 1,
+            target=analysis.requirement,
+            action=CaseAction.NEW,
+            note="需求驱动的补测用例",
+        )
+    )
+    reuse_plan[CaseAction.NEW.value].append(analysis.requirement)
+    return AnalysisArtifact(
+        requirement=analysis.requirement,
+        steps=steps,
+        reuse_plan=reuse_plan,
+        code_context=_code_context(analysis),
+    )
+
+
+def _build_verification_artifact(
+    analysis: Analysis,
+    state: FlowState,
+    execution: ExecutionResult,
+    *,
+    attempt: int,
+) -> VerificationArtifact:
+    if execution.failed:
+        verdict = "FAIL"
+    elif execution.passed:
+        verdict = "PASS"
+    else:
+        verdict = "UNVERIFIED"
+    return VerificationArtifact(
+        verdict=verdict,
+        arch_review=ErrorClass.ARCH_VIOLATION not in state.errors,
+        passed=execution.passed,
+        failed=execution.failed,
+        skipped=execution.skipped,
+        failures=list(execution.failures),
+        error_class=state.errors[-1].value if state.errors else None,
+        evidence={
+            "snapshot_id": analysis.snapshot_id,
+            "attempt": attempt,
+            "junit_xml": str(
+                analysis.project_dir / "report" / _REPORT_SUBDIR / "junit.xml"
+            ),
+        },
+    )
+
+
+def _artifact_path(analysis: Analysis, name: str) -> Path:
+    report_dir = analysis.project_dir / "report" / _REPORT_SUBDIR
+    report_dir.mkdir(parents=True, exist_ok=True)
+    return report_dir / name
+
+
+def _write_analysis_artifact(analysis: Analysis, artifact: AnalysisArtifact) -> Path:
+    path = _artifact_path(analysis, "_analysis.md")
+    path.write_text(render_analysis_md(artifact), encoding="utf-8")
+    return path
+
+
+def _write_verification_artifact(
+    analysis: Analysis, artifact: VerificationArtifact
+) -> Path:
+    path = _artifact_path(analysis, "_verification.md")
+    path.write_text(render_verification_md(artifact), encoding="utf-8")
+    return path
 
 
 def _author_prompt(analysis: Analysis) -> str:
