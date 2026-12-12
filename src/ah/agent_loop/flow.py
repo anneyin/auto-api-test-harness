@@ -8,6 +8,8 @@ ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE
 - 全流程唯一的确认点在 ANALYZE 之后；拒绝即中止，不会触达 AUTHOR。
 - ``ARCH_VIOLATION`` / ``ASSERTION_WEAKENED`` / ``EVIDENCE_MISSING`` 不计重试直接中止；
   ``TEST_FAILURE`` 计入重试，超过 ``FlowBudget.max_retries`` 即中止。
+- CLI 退出码：``0`` = DONE；``2`` = ANALYZE 后确认被拒（含非交互 stdin，无 errors）；
+  ``3`` = 带 errors 中止（不可重试错误，或 TEST_FAILURE 重试超预算）。
 """
 
 from __future__ import annotations

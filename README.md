@@ -310,6 +310,8 @@ LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent rca demo --snapshot snap-1 --js
 LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent heal demo users_single --json
 ```
 
+`ah agent loop <project> --requirement ... [--yes]` drives the explicit flow state machine (ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE) and exits `0` on DONE, `2` when the single post-ANALYZE confirmation is declined (including non-interactive stdin), `3` when it aborts with errors (non-retryable error class or retry budget exceeded).
+
 ### Optional Laya decision gate
 
 Provides routing signals for intent, data, assertion, failure classification, quality gating and stop decisions. Off by default; requires a separately configured Laya backend.
