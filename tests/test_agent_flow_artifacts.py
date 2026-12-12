@@ -195,7 +195,7 @@ def test_analysis_md_marks_reuse_and_new(tmp_path):
 
 def test_verification_md_written_after_verify(tmp_path):
     project = _project(tmp_path)
-    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}])
+    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}] * 3)
     outcome = ExecutionResult(failed=1, failures=("proj::test_a",), summary="1 failed")
 
     result = run_flow(

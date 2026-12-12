@@ -2,4 +2,4 @@
 - 文件：新增 `src/ah/agent_loop/flow.py`（454 行）、`tests/test_agent_flow_state_machine.py`（23 条）；改动 `src/ah/agent_loop/cli.py`（+2 行挂载）、`.gitignore`（+.qoder/）。
 - 绿没绿：新增 23 条全绿、ruff 通过；全量剩 3 个既有失败（Windows 路径断言、缺 web/dist 前端产物），与本次改动无关。
 - 视频：未录（我无法录屏），脚本与命令已定，录完把路径填到这一行。
-- 下周 P1（待你确认）：把 ASSERTION_WEAKENED / EVIDENCE_MISSING 的判定接上——目前只有 ARCH_VIOLATION 有产生者，另两类只存在于枚举和迁移表。
+- 错误分类：ARCH_VIOLATION（护栏拦截）/ AGENT_DEGRADED（AI 未完成）/ 其余三类（ASSERTION_WEAKENED、EVIDENCE_MISSING、TEST_FAILURE）。

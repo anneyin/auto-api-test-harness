@@ -3,8 +3,8 @@
 覆盖：
 1. 6 条阶段迁移 ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE。
 2. 唯一确认点在 ANALYZE 之后：拒绝即中止且不触达 AUTHOR。
-3. 错误分类：ARCH_VIOLATION / ASSERTION_WEAKENED / EVIDENCE_MISSING 不计重试直接中止；
-   TEST_FAILURE 计重试，超过 FlowBudget.max_retries 即中止。
+3. 错误分类：ARCH_VIOLATION / ASSERTION_WEAKENED / EVIDENCE_MISSING / AGENT_DEGRADED
+   不计重试直接中止；TEST_FAILURE 计重试并回到 AUTHOR，超过 FlowBudget.max_retries 即中止。
 4. ``transition`` 纯函数：无 I/O、不改入参、同输入同输出。
 5. ``ah agent loop <project> --requirement ... [--yes]`` CLI 离线集成。
 6. 中止路径（确认被拒 / 作者失败 / 重试超预算）同样落盘 flow.json，保留失败证据。
@@ -15,6 +15,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -70,6 +71,14 @@ def _project(tmp_path: Path) -> str:
     return str(tmp_path / "proj")
 
 
+def _copy_demo(tmp_path: Path) -> str:
+    """把 projects/demo 复制到 tmp，避免 CLI 测试往真实项目目录写产物。"""
+    src = Path(__file__).resolve().parents[1] / "projects" / "demo"
+    dst = tmp_path / "demo"
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("report", "__pycache__"))
+    return str(dst)
+
+
 def _executor(*outcomes: ExecutionResult):
     """返回 (调用记录, 执行器)；每次调用取一个结果，用尽后重复最后一个。"""
     calls: list[Analysis] = []
@@ -92,6 +101,14 @@ def _verify_state(**kwargs) -> FlowState:
         state = transition(state, event)
     assert state.phase is Phase.VERIFY
     return state
+
+
+def _prompt_of(call: dict) -> str:
+    """把 MockModel 记录的 input 还原成可检索的 prompt 文本。"""
+    payload = call["input"]
+    if isinstance(payload, str):
+        return payload
+    return json.dumps(payload, ensure_ascii=False, default=str)
 
 
 # ---------- 1. 纯函数 transition：6 条阶段迁移 ----------
@@ -164,14 +181,19 @@ def test_test_failure_retries_until_budget_then_aborts():
     for _ in range(3):
         state = transition(state, ErrorClass.TEST_FAILURE)
         path.append(state)
-    assert [s.phase for s in path] == [Phase.EXECUTE, Phase.EXECUTE, Phase.ABORTED]
+    assert [s.phase for s in path] == [Phase.AUTHOR, Phase.AUTHOR, Phase.ABORTED]
     assert [s.retries for s in path] == [1, 2, 2]
     assert path[-1].errors == (ErrorClass.TEST_FAILURE,) * 3
 
 
 @pytest.mark.parametrize(
     "error",
-    [ErrorClass.ARCH_VIOLATION, ErrorClass.ASSERTION_WEAKENED, ErrorClass.EVIDENCE_MISSING],
+    [
+        ErrorClass.ARCH_VIOLATION,
+        ErrorClass.ASSERTION_WEAKENED,
+        ErrorClass.EVIDENCE_MISSING,
+        ErrorClass.AGENT_DEGRADED,
+    ],
 )
 def test_non_retryable_errors_abort_without_counting_retry(error):
     state = _verify_state(retries=1, errors=(ErrorClass.TEST_FAILURE,))
@@ -237,22 +259,26 @@ def test_run_flow_declined_at_confirmation_never_calls_author(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("budget", "turns", "expected_reason"),
+    ("budget", "turns", "expected_reason", "expected_error"),
     [
         (
             FlowBudget(),
             [{"json": {**_PROPOSAL, "assert_": {"status_code": 200}}}],
             "output_guardrail_blocked",
+            ErrorClass.ARCH_VIOLATION,
         ),
         (
             FlowBudget(max_turns=1),
             [{"tool_calls": [{"name": "get_execution_summary", "arguments": {}}]}] * 2,
             "max_turns_exceeded",
+            ErrorClass.AGENT_DEGRADED,
         ),
     ],
     ids=["guardrail-blocked-green-shell", "max-turns-degraded"],
 )
-def test_run_flow_arch_violation_aborts_without_retry(tmp_path, budget, turns, expected_reason):
+def test_run_flow_author_failure_aborts_without_retry(
+    tmp_path, budget, turns, expected_reason, expected_error
+):
     project = _project(tmp_path)
     model = DeterministicMockModel(turns=turns)
     calls, execute = _executor(ExecutionResult(passed=1))
@@ -267,7 +293,7 @@ def test_run_flow_arch_violation_aborts_without_retry(tmp_path, budget, turns, e
     )
 
     assert result.state == FlowState(
-        budget=budget, phase=Phase.ABORTED, errors=(ErrorClass.ARCH_VIOLATION,)
+        budget=budget, phase=Phase.ABORTED, errors=(expected_error,)
     )
     assert result.state.retries == 0
     assert result.history == (Phase.ANALYZE, Phase.AWAIT_CONFIRM, Phase.AUTHOR, Phase.ABORTED)
@@ -277,7 +303,7 @@ def test_run_flow_arch_violation_aborts_without_retry(tmp_path, budget, turns, e
 
 def test_run_flow_retries_within_budget_then_completes(tmp_path):
     project = _project(tmp_path)
-    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}])
+    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}, {"json": _PROPOSAL}])
     failed = ExecutionResult(failed=1, failures=("proj::test_a",), summary="1 failed")
     passed = ExecutionResult(passed=2, summary="2 passed")
     calls, execute = _executor(failed, passed)
@@ -293,6 +319,7 @@ def test_run_flow_retries_within_budget_then_completes(tmp_path):
         Phase.AUTHOR,
         Phase.EXECUTE,
         Phase.VERIFY,
+        Phase.AUTHOR,
         Phase.EXECUTE,
         Phase.VERIFY,
         Phase.REPORT,
@@ -300,7 +327,66 @@ def test_run_flow_retries_within_budget_then_completes(tmp_path):
     )
     assert len(calls) == 2
     assert result.executions == (failed, passed)
-    assert len(model.calls) == 1
+    assert len(model.calls) == 2
+
+
+def test_retry_reenters_author_with_prior_failures(tmp_path):
+    project = _project(tmp_path)
+    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}, {"json": _PROPOSAL}])
+    failed = ExecutionResult(failed=1, failures=("proj::test_a",), summary="1 failed")
+    passed = ExecutionResult(passed=2, summary="2 passed")
+    calls, execute = _executor(failed, passed)
+
+    result = run_flow(
+        project, REQUIREMENT, model=model, confirm=_accept, execute=execute
+    )
+
+    assert result.state.phase is Phase.DONE
+    assert len(calls) == 2
+    assert len(model.calls) == 2
+    assert "proj::test_a" not in _prompt_of(model.calls[0])
+    retry_prompt = _prompt_of(model.calls[1])
+    assert "proj::test_a" in retry_prompt
+    assert "上一轮执行：0 passed / 1 failed / 0 skipped" in retry_prompt
+    assert "失败用例：proj::test_a" in retry_prompt
+
+
+def test_retry_prompt_reports_summary_when_no_failures(tmp_path):
+    project = _project(tmp_path)
+    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}, {"json": _PROPOSAL}])
+    skipped = ExecutionResult(skipped=2, summary="0 passed, 0 failed, 2 skipped")
+    passed = ExecutionResult(passed=1, summary="1 passed")
+    calls, execute = _executor(skipped, passed)
+
+    result = run_flow(
+        project, REQUIREMENT, model=model, confirm=_accept, execute=execute
+    )
+
+    assert result.state.phase is Phase.DONE
+    assert len(calls) == 2
+    retry_prompt = _prompt_of(model.calls[1])
+    assert "上一轮执行：0 passed / 0 failed / 2 skipped" in retry_prompt
+    assert "失败用例：（无）" in retry_prompt
+
+
+def test_author_invalid_output_aborts_as_agent_degraded(tmp_path):
+    project = _project(tmp_path)
+    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}, {"text": "not a proposal"}])
+    failed = ExecutionResult(failed=1, failures=("proj::test_a",), summary="1 failed")
+    calls, execute = _executor(failed)
+
+    result = run_flow(
+        project, REQUIREMENT, model=model, confirm=_accept, execute=execute
+    )
+
+    assert result.state.phase is Phase.ABORTED
+    assert result.state.errors == (ErrorClass.TEST_FAILURE, ErrorClass.AGENT_DEGRADED)
+    assert len(calls) == 1
+    report = json.loads(result.report_path.read_text(encoding="utf-8"))
+    assert report["phase"] == "ABORTED"
+    assert report["errors"] == ["TEST_FAILURE", "AGENT_DEGRADED"]
+    assert len(report["executions"]) == 1
+    assert "model output invalid" in report["reason"]
 
 
 @pytest.mark.parametrize(
@@ -313,7 +399,7 @@ def test_run_flow_retries_within_budget_then_completes(tmp_path):
 )
 def test_run_flow_aborts_once_retry_budget_is_exceeded(tmp_path, outcome):
     project = _project(tmp_path)
-    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}])
+    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}] * 3)
     calls, execute = _executor(outcome)
 
     result = run_flow(
@@ -325,8 +411,9 @@ def test_run_flow_aborts_once_retry_budget_is_exceeded(tmp_path, outcome):
     )
     assert result.history[-2:] == (Phase.VERIFY, Phase.ABORTED)
     assert result.history.count(Phase.EXECUTE) == 3
+    assert result.history.count(Phase.AUTHOR) == 3
     assert len(calls) == 3
-    assert len(model.calls) == 1
+    assert len(model.calls) == 3
     assert result.proposal == _PROPOSAL
     assert result.reason == outcome.summary
 
@@ -349,7 +436,7 @@ def test_run_flow_declined_at_confirmation_writes_aborted_report(tmp_path):
 
 def test_run_flow_budget_exhausted_report_keeps_test_failure(tmp_path):
     project = _project(tmp_path)
-    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}])
+    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}] * 3)
     outcome = ExecutionResult(failed=1, failures=("proj::test_a",), summary="1 failed")
     calls, execute = _executor(outcome)
 
@@ -370,12 +457,13 @@ def test_run_flow_budget_exhausted_report_keeps_test_failure(tmp_path):
 # ---------- 6. CLI：ah agent loop ----------
 
 
-def test_cli_agent_loop_runs_offline_end_to_end(monkeypatch, capsys):
+def test_cli_agent_loop_runs_offline_end_to_end(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("LLMOFF", "1")
     monkeypatch.setenv("AH_LOCAL_OBS", "0")
+    project = _copy_demo(tmp_path)
 
     code = cli_main(
-        ["agent", "loop", "demo", "--requirement", "补充订单列表用例", "--yes", "--json"]
+        ["agent", "loop", project, "--requirement", "补充订单列表用例", "--yes", "--json"]
     )
 
     assert code == 0
@@ -388,14 +476,16 @@ def test_cli_agent_loop_runs_offline_end_to_end(monkeypatch, capsys):
     execution = payload["executions"][-1]
     assert execution["failed"] == 0 and execution["passed"] > 0
     assert payload["proposal"]["modeling_notes"]
+    assert payload["report_path"].startswith(str(tmp_path))
     assert Path(payload["report_path"]).is_file()
 
 
-def test_cli_agent_loop_without_yes_stops_at_confirmation(monkeypatch, capsys):
+def test_cli_agent_loop_without_yes_stops_at_confirmation(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("LLMOFF", "1")
     monkeypatch.setenv("AH_LOCAL_OBS", "0")
+    project = _copy_demo(tmp_path)
 
-    code = cli_main(["agent", "loop", "demo", "--requirement", "补充订单列表用例", "--json"])
+    code = cli_main(["agent", "loop", project, "--requirement", "补充订单列表用例", "--json"])
 
     assert code == 2
     captured = capsys.readouterr()
@@ -404,6 +494,8 @@ def test_cli_agent_loop_without_yes_stops_at_confirmation(monkeypatch, capsys):
     assert payload["errors"] == [] and payload["executions"] == []
     assert payload["history"] == ["ANALYZE", "AWAIT_CONFIRM", "ABORTED"]
     assert "是否继续" in captured.err
+    assert payload["report_path"].startswith(str(tmp_path))
+    assert Path(payload["report_path"]).is_file()
 
 
 def test_cli_agent_loop_requires_requirement(monkeypatch, capsys):

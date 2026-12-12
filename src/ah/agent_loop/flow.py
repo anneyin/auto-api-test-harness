@@ -6,8 +6,9 @@ ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE
 - :func:`run_flow` 承担副作用（确认交互、Agent 调用、执行套件、落盘报告），每个阶段
   结束后只通过 :func:`transition` 推进状态。
 - 全流程唯一的确认点在 ANALYZE 之后；拒绝即中止，不会触达 AUTHOR。
-- ``ARCH_VIOLATION`` / ``ASSERTION_WEAKENED`` / ``EVIDENCE_MISSING`` 不计重试直接中止；
-  ``TEST_FAILURE`` 计入重试，超过 ``FlowBudget.max_retries`` 即中止。
+- ``ARCH_VIOLATION`` / ``ASSERTION_WEAKENED`` / ``EVIDENCE_MISSING`` / ``AGENT_DEGRADED``
+  不计重试直接中止；``TEST_FAILURE`` 计入重试并回到 AUTHOR（上一轮失败用例塞进 prompt），
+  超过 ``FlowBudget.max_retries`` 即中止。
 - CLI 退出码：``0`` = DONE；``2`` = ANALYZE 后确认被拒（含非交互 stdin，无 errors）；
   ``3`` = 带 errors 中止（不可重试错误，或 TEST_FAILURE 重试超预算）。
 - 任何出口都会落盘 ``report/agent_flow/flow.json``（含 ABORTED），保留 errors / retries /
@@ -28,7 +29,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Optional, Union
 
-from agents import Model
+from agents import Model, ModelBehaviorError
 
 from ah.evolution import load_project_cases, resolve_project_dir
 from ah.harness.loader import Case
@@ -65,6 +66,7 @@ class ErrorClass(str, Enum):
     ARCH_VIOLATION = "ARCH_VIOLATION"
     ASSERTION_WEAKENED = "ASSERTION_WEAKENED"
     EVIDENCE_MISSING = "EVIDENCE_MISSING"
+    AGENT_DEGRADED = "AGENT_DEGRADED"
     TEST_FAILURE = "TEST_FAILURE"
 
 
@@ -106,7 +108,7 @@ _NEXT_PHASE: dict[tuple[Phase, FlowEvent], Phase] = {
     (Phase.VERIFY, FlowEvent.VERIFY_PASSED): Phase.REPORT,
     (Phase.REPORT, FlowEvent.REPORT_DONE): Phase.DONE,
 }
-_RETRY_PHASE = Phase.EXECUTE
+_RETRY_PHASE = Phase.AUTHOR
 
 
 def transition(state: FlowState, event: Union[FlowEvent, ErrorClass]) -> FlowState:
@@ -240,29 +242,55 @@ def run_flow(
         "strong",
         default_mock_text=json.dumps(_offline_proposal(), ensure_ascii=False),
     )
-    res = AgentLoopRunner(default_max_turns=state.budget.max_turns).run_author(
-        ctx,
-        _author_prompt(analysis),
-        max_turns=state.budget.max_turns,
-        model=author_model,
-    )
-    if res.status != "completed":
-        state = step(state, ErrorClass.ARCH_VIOLATION)
-        return _write_report(
-            FlowResult(
-                state=state,
-                analysis=analysis,
-                history=tuple(history),
-                reason=res.degraded_reason or res.status,
-            )
-        )
-    proposal = res.output
-    state = step(state, FlowEvent.AUTHOR_DONE)
-
     runner = execute or _run_project_suite
     executions: list[ExecutionResult] = []
+    proposal: Optional[dict[str, Any]] = None
+    prior_failures: tuple[str, ...] = ()
+    prior_summary = ""
     reason = ""
-    while state.phase is Phase.EXECUTE:
+
+    while state.phase in (Phase.AUTHOR, Phase.EXECUTE):
+        if state.phase is Phase.AUTHOR:
+            try:
+                res = AgentLoopRunner(default_max_turns=state.budget.max_turns).run_author(
+                    ctx,
+                    _author_prompt(analysis, prior_failures, prior_summary),
+                    max_turns=state.budget.max_turns,
+                    model=author_model,
+                )
+            except ModelBehaviorError as exc:
+                state = step(state, ErrorClass.AGENT_DEGRADED)
+                return _write_report(
+                    FlowResult(
+                        state=state,
+                        analysis=analysis,
+                        history=tuple(history),
+                        proposal=proposal,
+                        executions=tuple(executions),
+                        reason=f"model output invalid: {exc}",
+                    )
+                )
+            if res.status != "completed":
+                error = (
+                    ErrorClass.ARCH_VIOLATION
+                    if res.status == "blocked"
+                    else ErrorClass.AGENT_DEGRADED
+                )
+                state = step(state, error)
+                return _write_report(
+                    FlowResult(
+                        state=state,
+                        analysis=analysis,
+                        history=tuple(history),
+                        proposal=proposal,
+                        executions=tuple(executions),
+                        reason=res.degraded_reason or res.status,
+                    )
+                )
+            proposal = res.output
+            state = step(state, FlowEvent.AUTHOR_DONE)
+            continue
+
         execution = runner(analysis)
         executions.append(execution)
         state = step(state, FlowEvent.EXECUTE_DONE)
@@ -278,6 +306,12 @@ def run_flow(
         )
         if state.phase is Phase.ABORTED:
             reason = execution.summary or "no test executed"
+        elif state.phase is Phase.AUTHOR:
+            prior_failures = execution.failures
+            prior_summary = (
+                f"{execution.passed} passed / {execution.failed} failed"
+                f" / {execution.skipped} skipped"
+            )
 
     if state.phase is Phase.REPORT:
         state = step(state, FlowEvent.REPORT_DONE)
@@ -419,17 +453,25 @@ def _write_verification_artifact(
     return path
 
 
-def _author_prompt(analysis: Analysis) -> str:
+def _author_prompt(
+    analysis: Analysis,
+    prior_failures: tuple[str, ...] = (),
+    prior_summary: str = "",
+) -> str:
     existing = "\n".join(
         f"- {c.name}: {str(c.request.get('method', 'GET')).upper()} {c.request.get('path', '')}"
         for c in analysis.cases
     ) or "（无）"
-    return (
+    prompt = (
         f"测试需求：{analysis.requirement}\n"
         f"项目现有用例（请勿重复覆盖）：\n{existing}\n"
         "请基于需求补测用例：路径必须来自接口契约，每条用例至少包含一条响应体/业务断言，"
         "未确认的业务规则写入 modeling_notes。"
     )
+    if not prior_summary and not prior_failures:
+        return prompt
+    failures = ", ".join(prior_failures) or "（无）"
+    return f"{prompt}\n上一轮执行：{prior_summary or '（无）'}\n失败用例：{failures}"
 
 
 def _offline_proposal() -> dict[str, Any]:
