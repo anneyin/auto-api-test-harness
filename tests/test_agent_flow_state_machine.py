@@ -16,6 +16,7 @@ import ast
 import dataclasses
 import json
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -387,6 +388,30 @@ def test_author_invalid_output_aborts_as_agent_degraded(tmp_path):
     assert report["errors"] == ["TEST_FAILURE", "AGENT_DEGRADED"]
     assert len(report["executions"]) == 1
     assert "model output invalid" in report["reason"]
+
+
+def test_runner_exception_retries_then_aborts(tmp_path):
+    project = _project(tmp_path)
+    model = DeterministicMockModel(turns=[{"json": _PROPOSAL}] * 3)
+    calls: list[Analysis] = []
+
+    def execute(analysis: Analysis) -> ExecutionResult:
+        calls.append(analysis)
+        raise subprocess.TimeoutExpired(cmd="pytest", timeout=600)
+
+    result = run_flow(
+        project, REQUIREMENT, model=model, confirm=_accept, execute=execute
+    )
+
+    assert result.state.phase is Phase.ABORTED
+    assert result.state.errors == (ErrorClass.TEST_FAILURE,) * 3
+    assert result.state.retries == 2
+    assert len(calls) == 3
+    assert all("suite runner failed: TimeoutExpired" in e.summary for e in result.executions)
+    report = json.loads(result.report_path.read_text(encoding="utf-8"))
+    assert report["phase"] == "ABORTED"
+    assert report["errors"] == ["TEST_FAILURE"] * 3
+    assert len(report["executions"]) == 3
 
 
 @pytest.mark.parametrize(

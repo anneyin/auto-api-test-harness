@@ -291,7 +291,12 @@ def run_flow(
             state = step(state, FlowEvent.AUTHOR_DONE)
             continue
 
-        execution = runner(analysis)
+        try:
+            execution = runner(analysis)
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            execution = ExecutionResult(
+                summary=f"suite runner failed: {type(exc).__name__}: {exc}"
+            )
         executions.append(execution)
         state = step(state, FlowEvent.EXECUTE_DONE)
         verified = execution.failed == 0 and execution.passed > 0
