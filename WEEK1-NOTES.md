@@ -1,5 +1,5 @@
 - 基线：720 passed / 3 failed（UTF-8 环境；不带 UTF-8 时 701 passed / 22 failed）；本次 743 passed / 3 failed，净增 23 条全绿。
 - 文件：新增 `src/ah/agent_loop/flow.py`（454 行）、`tests/test_agent_flow_state_machine.py`（23 条）；改动 `src/ah/agent_loop/cli.py`（+2 行挂载）、`.gitignore`（+.qoder/）。
 - 绿没绿：新增 23 条全绿、ruff 通过；全量剩 3 个既有失败（Windows 路径断言、缺 web/dist 前端产物），与本次改动无关。
-- 视频：未录（我无法录屏），脚本与命令已定，录完把路径填到这一行。
+- 演示：图文版在 README「快速演示」一节（命令 + 真实输出 + 三张图 + 三句话），不录屏。
 - 错误分类：ARCH_VIOLATION（护栏拦截）/ AGENT_DEGRADED（AI 未完成）/ 其余三类（ASSERTION_WEAKENED、EVIDENCE_MISSING、TEST_FAILURE）。

@@ -17,6 +17,7 @@
 
 ## Table of Contents
 
+- [快速演示](#快速演示)
 - [What is it](#what-is-it)
 - [Why](#why)
 - [Core Concepts](#core-concepts)
@@ -32,6 +33,73 @@
 - [Contributing](#contributing)
 - [License](#license)
 - [Maintainer](#maintainer)
+
+## 快速演示
+
+一条命令跑完「分析 → 确认 → 生成 → 执行 → 验证 → 报告」闭环（`LLMOFF=1` 离线、零网络）：
+
+```bash
+LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent loop demo --requirement "给商品分页补边界用例" --yes
+```
+
+```text
+[ah agent loop] phase=DONE retries=0 errors=0 project=demo proposal=llm-off-placeholder execution=4 passed/0 failed/0 skipped
+report: projects\demo\report\agent_flow\flow.json
+```
+
+退出码 0，产物落在 `projects/demo/report/agent_flow/`。
+
+### 1. 状态机走完了七段
+
+`flow.json` 里的 `history`：
+
+```json
+"history": [
+  "ANALYZE",
+  "AWAIT_CONFIRM",
+  "AUTHOR",
+  "EXECUTE",
+  "VERIFY",
+  "REPORT",
+  "DONE"
+],
+```
+
+![flow.json 的 history 七段](docs/demo/01-flow-history.png)
+
+### 2. 交接产物是固定格式的文件
+
+`_analysis.md` 的 Steps 表——现有用例逐条 `REUSE`，需求记一条 `NEW`：
+
+| step | target | action | existing | note |
+|---|---|---|---|---|
+| 1 | GET /health | REUSE | health-check | - |
+| 2 | POST /login | REUSE | login | - |
+| 3 | POST /orders | REUSE | create-order | - |
+| 4 | GET /users/${user_id} | REUSE | get-user-by-id | - |
+| 5 | 给商品分页补边界用例 | NEW | - | 需求驱动的补测用例 |
+
+![_analysis.md 的 Steps 表](docs/demo/02-analysis-steps.png)
+
+### 3. 基线没破
+
+```text
+$ uv run --locked pytest -q tests projects/demo
+FAILED tests/test_framework.py::test_config_path_anchored_at_project_root - A...
+FAILED tests/test_observe_server.py::test_root_index - assert '<div id="root"...
+FAILED tests/test_receipt.py::test_cmd_run_json_emits_receipt_with_evidence
+3 failed, 756 passed, 1 warning in 74.34s (0:01:14)
+```
+
+3 个失败是 Windows 已知项（路径分隔符断言、缺 `web/dist` 前端产物），与状态机无关。
+
+![测试结果 756 passed / 3 failed](docs/demo/03-test-summary.png)
+
+### 三句话
+
+- **为什么加状态机**：从"模型自己决定下一步"变成"固定迁移表 + 上限 2 次重试"，走到哪一步、为什么停都能被断言和复现。
+- **为什么用文件交接**：ANALYZE / VERIFY 各落一份固定格式文件（`_analysis.md` / `_verification.md`），下一个角色只读文件、不靠对话上下文，失败证据也留得住。
+- **下一步接模型**：现在 author 是 `LLMOFF` 确定性兜底（`llm-off-placeholder`），接上真实模型后状态机和交接契约一行都不用改。
 
 ## What is it
 
