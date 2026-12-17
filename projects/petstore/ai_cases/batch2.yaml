@@ -1,0 +1,254 @@
+# 批次 2：按 docs/evals/prompt.md 生成，20 条。只要求结构合法，不要求跑通。
+cases:
+  - name: add-pet-minimal
+    request:
+      method: POST
+      path: /pet
+      json:
+        name: doggie
+        photoUrls:
+          - https://example.com/doggie.png
+    assert:
+      status_code: 200
+      jsonpath:
+        $.name: doggie
+    suite: regression
+
+  - name: add-pet-status-pending
+    request:
+      method: POST
+      path: /pet
+      json:
+        name: doggie
+        photoUrls:
+          - https://example.com/doggie.png
+        status: pending
+    assert:
+      status_code: 200
+      jsonpath:
+        $.status: pending
+    suite: regression
+
+  - name: update-pet-category
+    request:
+      method: PUT
+      path: /pet
+      json:
+        id: 10
+        name: doggie
+        category:
+          id: 1
+          name: dogs
+        photoUrls:
+          - https://example.com/doggie.png
+        status: available
+    assert:
+      status_code: 200
+      jsonpath:
+        $.category.name: dogs
+    suite: regression
+
+  - name: update-pet-photo-urls
+    request:
+      method: PUT
+      path: /pet
+      json:
+        id: 10
+        name: doggie
+        photoUrls:
+          - https://example.com/doggie.png
+        status: available
+    assert:
+      status_code: 200
+      jsonpath:
+        $.photoUrls[0]: https://example.com/doggie.png
+    suite: regression
+
+  - name: get-pet-by-id-boundary-zero
+    request:
+      method: GET
+      path: /pet/0
+    assert:
+      status_code: 404
+      jsonpath:
+        $.type: error
+    suite: regression
+
+  - name: find-pets-by-status-multiple
+    request:
+      method: GET
+      path: /pet/findByStatus
+      params:
+        status:
+          - available
+          - pending
+    assert:
+      status_code: 200
+      jsonpath:
+        $[0].status: available
+    suite: regression
+
+  - name: find-pets-by-tags-unknown
+    request:
+      method: GET
+      path: /pet/findByTags
+      params:
+        tags: unknown-tag
+    assert:
+      status_code: 200
+    suite: regression
+
+  - name: update-pet-with-form-name
+    request:
+      method: POST
+      path: /pet/10
+      params:
+        name: doggie
+    assert:
+      status_code: 200
+      jsonpath:
+        $.name: doggie
+    suite: regression
+
+  - name: upload-pet-image-with-metadata
+    request:
+      method: POST
+      path: /pet/10/uploadImage
+      params:
+        additionalMetadata: uploaded-by-eval
+    assert:
+      status_code: 200
+      jsonpath:
+        $.message: uploaded-by-eval
+    suite: regression
+
+  - name: get-inventory-shape
+    request:
+      method: GET
+      path: /store/inventory
+    assert:
+      status_code: 200
+    suite: regression
+
+  - name: place-order-minimal
+    request:
+      method: POST
+      path: /store/order
+      json:
+        petId: 10
+        quantity: 1
+    assert:
+      status_code: 200
+      jsonpath:
+        $.complete: false
+    suite: regression
+
+  - name: place-order-with-ship-date
+    request:
+      method: POST
+      path: /store/order
+      json:
+        petId: 10
+        quantity: 1
+        shipDate: "2026-01-01T00:00:00.000Z"
+        status: placed
+        complete: false
+    assert:
+      status_code: 200
+      jsonpath:
+        $.shipDate: "2026-01-01T00:00:00.000Z"
+    suite: regression
+
+  - name: get-order-by-id-not-found
+    request:
+      method: GET
+      path: /store/order/999
+    assert:
+      status_code: 404
+      jsonpath:
+        $.type: error
+    suite: regression
+
+  - name: create-user-with-list
+    request:
+      method: POST
+      path: /user/createWithList
+      json:
+        - username: theUser
+          firstName: John
+          lastName: James
+          email: john@example.com
+          password: 12345
+          phone: 12345
+    assert:
+      status_code: 200
+      jsonpath:
+        $.username: theUser
+    suite: regression
+
+  - name: create-user-minimal
+    request:
+      method: POST
+      path: /user
+      json:
+        username: theUser2
+        password: 12345
+    assert:
+      status_code: 200
+      jsonpath:
+        $.username: theUser2
+    suite: regression
+
+  - name: logout-user
+    request:
+      method: GET
+      path: /user/logout
+    assert:
+      status_code: 200
+    suite: regression
+
+  - name: update-user
+    request:
+      method: PUT
+      path: /user/theUser
+      json:
+        username: theUser
+        firstName: John
+        lastName: James
+        email: john@example.com
+        password: 12345
+        phone: 12345
+    assert:
+      status_code: 200
+    suite: regression
+
+  - name: delete-user
+    request:
+      method: DELETE
+      path: /user/theUser
+    assert:
+      status_code: 200
+    suite: regression
+
+  - name: get-user-by-name-not-found
+    request:
+      method: GET
+      path: /user/unknown-user
+    assert:
+      status_code: 404
+      jsonpath:
+        $.message: User not found
+    suite: regression
+
+  - name: login-user-wrong-password
+    request:
+      method: GET
+      path: /user/login
+      params:
+        username: theUser
+        password: wrong-password
+    assert:
+      status_code: 400
+      jsonpath:
+        $.type: error
+    suite: regression

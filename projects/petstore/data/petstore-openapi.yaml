@@ -1,0 +1,136 @@
+# 由 `ah openapi docs/evals/petstore-openapi.json` 导入生成（最小可用：paths → 用例，断言 200）。
+# 未覆盖：鉴权/安全方案、参数 schema 语义、全特性。请在导入后人工补充完善。
+cases:
+- name: pet_post
+  request:
+    method: POST
+    path: /pet
+  assert:
+    status_code: 200
+  suite: regression
+- name: pet_put
+  request:
+    method: PUT
+    path: /pet
+  assert:
+    status_code: 200
+  suite: regression
+- name: pet_findbystatus_get
+  request:
+    method: GET
+    path: /pet/findByStatus
+  assert:
+    status_code: 200
+  suite: regression
+- name: pet_findbytags_get
+  request:
+    method: GET
+    path: /pet/findByTags
+  assert:
+    status_code: 200
+  suite: regression
+- name: pet_petid_get
+  request:
+    method: GET
+    path: /pet/{petId}
+  assert:
+    status_code: 200
+  suite: regression
+- name: pet_petid_post
+  request:
+    method: POST
+    path: /pet/{petId}
+  assert:
+    status_code: 200
+  suite: regression
+- name: pet_petid_delete
+  request:
+    method: DELETE
+    path: /pet/{petId}
+  assert:
+    status_code: 200
+  suite: regression
+- name: pet_petid_uploadimage_post
+  request:
+    method: POST
+    path: /pet/{petId}/uploadImage
+  assert:
+    status_code: 200
+  suite: regression
+- name: store_inventory_get
+  request:
+    method: GET
+    path: /store/inventory
+  assert:
+    status_code: 200
+  suite: regression
+- name: store_order_post
+  request:
+    method: POST
+    path: /store/order
+  assert:
+    status_code: 200
+  suite: regression
+- name: store_order_orderid_get
+  request:
+    method: GET
+    path: /store/order/{orderId}
+  assert:
+    status_code: 200
+  suite: regression
+- name: store_order_orderid_delete
+  request:
+    method: DELETE
+    path: /store/order/{orderId}
+  assert:
+    status_code: 200
+  suite: regression
+- name: user_post
+  request:
+    method: POST
+    path: /user
+  assert:
+    status_code: 200
+  suite: regression
+- name: user_createwithlist_post
+  request:
+    method: POST
+    path: /user/createWithList
+  assert:
+    status_code: 200
+  suite: regression
+- name: user_login_get
+  request:
+    method: GET
+    path: /user/login
+  assert:
+    status_code: 200
+  suite: regression
+- name: user_logout_get
+  request:
+    method: GET
+    path: /user/logout
+  assert:
+    status_code: 200
+  suite: regression
+- name: user_username_get
+  request:
+    method: GET
+    path: /user/{username}
+  assert:
+    status_code: 200
+  suite: regression
+- name: user_username_put
+  request:
+    method: PUT
+    path: /user/{username}
+  assert:
+    status_code: 200
+  suite: regression
+- name: user_username_delete
+  request:
+    method: DELETE
+    path: /user/{username}
+  assert:
+    status_code: 200
+  suite: regression

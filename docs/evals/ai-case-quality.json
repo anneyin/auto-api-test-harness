@@ -1,0 +1,632 @@
+{
+  "spec": "docs/evals/petstore-openapi.json",
+  "files": [
+    "projects/petstore/ai_cases/batch1.yaml",
+    "projects/petstore/ai_cases/batch2.yaml"
+  ],
+  "operations": 19,
+  "summary": {
+    "total": 40,
+    "valid": {
+      "count": 40,
+      "pct": 100.0
+    },
+    "hallucinated": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "hallucinated_unknown": {
+      "count": 5,
+      "pct": 12.5
+    },
+    "weak_assertion": {
+      "count": 9,
+      "pct": 22.5
+    },
+    "needs_edit": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "not_judged": {
+      "count": 0,
+      "pct": 0.0
+    }
+  },
+  "cases": [
+    {
+      "name": "add-pet-basic",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.name",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 0
+    },
+    {
+      "name": "add-pet-with-category",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 1
+    },
+    {
+      "name": "add-pet-with-tags",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.tags[0].name",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 2
+    },
+    {
+      "name": "update-pet-basic",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.id",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 3
+    },
+    {
+      "name": "update-pet-status-sold",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 4
+    },
+    {
+      "name": "get-pet-by-id",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.name",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 5
+    },
+    {
+      "name": "get-pet-by-id-not-found",
+      "valid": true,
+      "hallucinated": "unknown",
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.type",
+          "result": "unknown"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 6
+    },
+    {
+      "name": "find-pets-by-status-available",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$[0].status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 7
+    },
+    {
+      "name": "find-pets-by-status-sold",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$[0].status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 8
+    },
+    {
+      "name": "find-pets-by-tags",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$[0].name",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 9
+    },
+    {
+      "name": "update-pet-with-form",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 10
+    },
+    {
+      "name": "delete-pet",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": true,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 11
+    },
+    {
+      "name": "upload-pet-image",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.code",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 12
+    },
+    {
+      "name": "get-store-inventory",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": true,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 13
+    },
+    {
+      "name": "place-order",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 14
+    },
+    {
+      "name": "get-order-by-id",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.id",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 15
+    },
+    {
+      "name": "delete-order",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": true,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 16
+    },
+    {
+      "name": "create-user",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.username",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 17
+    },
+    {
+      "name": "login-user",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": true,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 18
+    },
+    {
+      "name": "get-user-by-name",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.username",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch1.yaml",
+      "index": 19
+    },
+    {
+      "name": "add-pet-minimal",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.name",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 0
+    },
+    {
+      "name": "add-pet-status-pending",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 1
+    },
+    {
+      "name": "update-pet-category",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.category.name",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 2
+    },
+    {
+      "name": "update-pet-photo-urls",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.photoUrls[0]",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 3
+    },
+    {
+      "name": "get-pet-by-id-boundary-zero",
+      "valid": true,
+      "hallucinated": "unknown",
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.type",
+          "result": "unknown"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 4
+    },
+    {
+      "name": "find-pets-by-status-multiple",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$[0].status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 5
+    },
+    {
+      "name": "find-pets-by-tags-unknown",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": true,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 6
+    },
+    {
+      "name": "update-pet-with-form-name",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.name",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 7
+    },
+    {
+      "name": "upload-pet-image-with-metadata",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.message",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 8
+    },
+    {
+      "name": "get-inventory-shape",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": true,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 9
+    },
+    {
+      "name": "place-order-minimal",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.complete",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 10
+    },
+    {
+      "name": "place-order-with-ship-date",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.shipDate",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 11
+    },
+    {
+      "name": "get-order-by-id-not-found",
+      "valid": true,
+      "hallucinated": "unknown",
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.type",
+          "result": "unknown"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 12
+    },
+    {
+      "name": "create-user-with-list",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.username",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 13
+    },
+    {
+      "name": "create-user-minimal",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.username",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 14
+    },
+    {
+      "name": "logout-user",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": true,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 15
+    },
+    {
+      "name": "update-user",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": true,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 16
+    },
+    {
+      "name": "delete-user",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": true,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 17
+    },
+    {
+      "name": "get-user-by-name-not-found",
+      "valid": true,
+      "hallucinated": "unknown",
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.message",
+          "result": "unknown"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 18
+    },
+    {
+      "name": "login-user-wrong-password",
+      "valid": true,
+      "hallucinated": "unknown",
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.type",
+          "result": "unknown"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch2.yaml",
+      "index": 19
+    }
+  ]
+}
