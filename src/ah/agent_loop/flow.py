@@ -15,6 +15,8 @@ ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE
   reason / executions 作为失败证据。
 - ANALYZE / VERIFY 各产出一份交接产物（``_analysis.md`` / ``_verification.md``）；
   ``validate_analysis`` 返回违规时停在 AWAIT_CONFIRM，不进入 AUTHOR。
+- ANALYZE 产物由 AnalyzerAgent 生成（LLMOFF 走 ``default_mock_text`` 确定性产物）；
+  分析器失败即 ``AGENT_DEGRADED`` 中止并落盘，不静默回落。
 """
 
 from __future__ import annotations
@@ -30,11 +32,13 @@ from pathlib import Path
 from typing import Any, Callable, Optional, Union
 
 from agents import Model, ModelBehaviorError
+from pydantic import ValidationError
 
 from ah.evolution import load_project_cases, resolve_project_dir
 from ah.harness.loader import Case
 from ah.harness.tools import HarnessToolContext
 
+from .analyzer import build_analysis_prompt, build_analyzer_agent
 from .artifacts import (
     AnalysisArtifact,
     CaseAction,
@@ -202,6 +206,7 @@ def run_flow(
     auto_yes: bool = False,
     budget: Optional[FlowBudget] = None,
     model: Optional[Model] = None,
+    analyzer_model: Optional[Model] = None,
     confirm: Optional[Callable[[Analysis], bool]] = None,
     execute: Optional[Callable[[Analysis], ExecutionResult]] = None,
     build_analysis: Optional[Callable[[Analysis], AnalysisArtifact]] = None,
@@ -217,7 +222,22 @@ def run_flow(
         return nxt
 
     state = step(state, FlowEvent.ANALYZE_DONE)
-    artifact = (build_analysis or _build_analysis_artifact)(analysis)
+    if build_analysis is not None:
+        artifact = build_analysis(analysis)
+    else:
+        artifact, failure = _analyze_with_agent(
+            analysis, model=analyzer_model, max_turns=state.budget.max_turns
+        )
+        if artifact is None:
+            state = step(state, ErrorClass.AGENT_DEGRADED)
+            return _write_report(
+                FlowResult(
+                    state=state,
+                    analysis=analysis,
+                    history=tuple(history),
+                    reason=failure,
+                )
+            )
     _write_analysis_artifact(analysis, artifact)
     violations = validate_analysis(artifact)
     if violations:
@@ -405,6 +425,40 @@ def _build_analysis_artifact(analysis: Analysis) -> AnalysisArtifact:
         reuse_plan=reuse_plan,
         code_context=_code_context(analysis),
     )
+
+
+def _analyze_with_agent(
+    analysis: Analysis,
+    *,
+    model: Optional[Model] = None,
+    max_turns: int = 6,
+) -> tuple[Optional[AnalysisArtifact], str]:
+    """用 AnalyzerAgent 生成 ANALYZE 产物；失败返回 ``(None, 原因)``，绝不静默回落。
+
+    LLMOFF 下的确定性产物来自 ``default_mock_text``，走不到失败分支。
+    """
+    offline = _build_analysis_artifact(analysis)
+    agent_model = model or build_model(
+        "strong", default_mock_text=offline.model_dump_json()
+    )
+    agent = build_analyzer_agent(agent_model)
+    prompt = build_analysis_prompt(_code_context(analysis), analysis.requirement)
+    try:
+        res = AgentLoopRunner(default_max_turns=max_turns).run_sync(
+            agent,
+            prompt,
+            context=_build_context(analysis),
+            mode="react",
+            max_turns=max_turns,
+        )
+    except ModelBehaviorError as exc:
+        return None, f"model output invalid: {exc}"
+    if res.status != "completed":
+        return None, res.degraded_reason or res.status
+    try:
+        return AnalysisArtifact.model_validate(res.output), ""
+    except ValidationError as exc:
+        return None, f"analysis artifact invalid: {exc}"
 
 
 def _build_verification_artifact(

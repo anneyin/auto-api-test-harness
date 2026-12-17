@@ -56,6 +56,12 @@ _IO_NAMES = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch):
+    """AnalyzerAgent 会解析模型，钉住 LLMOFF 保证自测零网络。"""
+    monkeypatch.setenv("LLMOFF", "1")
+
+
 def _accept(_analysis: Analysis) -> bool:
     return True
 

@@ -12,6 +12,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from ah.agent_loop import DeterministicMockModel
 from ah.agent_loop.artifacts import (
     AnalysisArtifact,
@@ -54,6 +56,12 @@ _VERIFICATION_SECTIONS = (
     "## Error Class",
     "## Evidence",
 )
+
+
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch):
+    """AnalyzerAgent 会解析模型，钉住 LLMOFF 保证自测零网络。"""
+    monkeypatch.setenv("LLMOFF", "1")
 
 
 def _project(tmp_path: Path) -> str:
