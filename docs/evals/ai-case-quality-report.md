@@ -19,6 +19,8 @@
 | 判定脚本 | `scripts/eval_ai_cases.py`（标准库 + PyYAML，零网络） |
 | 判定产物 | `docs/evals/ai-case-quality.json`、`docs/evals/ai-case-quality.md` |
 
+数据来源：Swagger Petstore OpenAPI 规范（https://petstore.swagger.io/ ，Apache-2.0）
+
 ## 3. 判定规则
 
 | 标签 | 判定 |
