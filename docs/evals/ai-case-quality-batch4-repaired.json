@@ -1,0 +1,444 @@
+{
+  "spec": "docs/evals/petstore-openapi.json",
+  "files": [
+    "projects/petstore/ai_cases/batch4-repaired.yaml"
+  ],
+  "operations": 19,
+  "summary": {
+    "total": 20,
+    "valid": {
+      "count": 20,
+      "pct": 100.0
+    },
+    "hallucinated": {
+      "count": 1,
+      "pct": 5.0
+    },
+    "hallucinated_unknown": {
+      "count": 5,
+      "pct": 25.0
+    },
+    "weak_assertion": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "needs_edit": {
+      "count": 0,
+      "pct": 0.0
+    },
+    "not_judged": {
+      "count": 0,
+      "pct": 0.0
+    }
+  },
+  "cases": [
+    {
+      "name": "add_pet_with_full_body",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.id",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.name",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 0
+    },
+    {
+      "name": "add_pet_with_minimum_required_fields",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.name",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.photoUrls[0]",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 1
+    },
+    {
+      "name": "update_pet_full_object",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.id",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.name",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 2
+    },
+    {
+      "name": "find_pets_by_status_available",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$[0].status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 3
+    },
+    {
+      "name": "find_pets_by_status_sold",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$[0].status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 4
+    },
+    {
+      "name": "find_pets_by_tags",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$[0].tags[0].name",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 5
+    },
+    {
+      "name": "get_pet_by_id",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.id",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.name",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 6
+    },
+    {
+      "name": "update_pet_with_form",
+      "valid": true,
+      "hallucinated": true,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.code",
+          "result": "hallucinated"
+        },
+        {
+          "jsonpath": "$.type",
+          "result": "hallucinated"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 7
+    },
+    {
+      "name": "delete_pet_by_id",
+      "valid": true,
+      "hallucinated": "unknown",
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.code",
+          "result": "unknown"
+        },
+        {
+          "jsonpath": "$.type",
+          "result": "unknown"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 8
+    },
+    {
+      "name": "upload_pet_image",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.code",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.type",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.message",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 9
+    },
+    {
+      "name": "get_store_inventory",
+      "valid": true,
+      "hallucinated": "unknown",
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.available",
+          "result": "unknown"
+        },
+        {
+          "jsonpath": "$.sold",
+          "result": "unknown"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 10
+    },
+    {
+      "name": "place_order_for_pet",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.id",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.petId",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.status",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.quantity",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 11
+    },
+    {
+      "name": "get_order_by_id",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.id",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.status",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 12
+    },
+    {
+      "name": "delete_order_by_id",
+      "valid": true,
+      "hallucinated": "unknown",
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.code",
+          "result": "unknown"
+        },
+        {
+          "jsonpath": "$.type",
+          "result": "unknown"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 13
+    },
+    {
+      "name": "create_user",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.username",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.email",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.userStatus",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 14
+    },
+    {
+      "name": "create_users_with_list_input",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.username",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.firstName",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 15
+    },
+    {
+      "name": "login_user",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 16
+    },
+    {
+      "name": "get_user_by_name",
+      "valid": true,
+      "hallucinated": false,
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.username",
+          "result": "ok"
+        },
+        {
+          "jsonpath": "$.email",
+          "result": "ok"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 17
+    },
+    {
+      "name": "update_user_by_name",
+      "valid": true,
+      "hallucinated": "unknown",
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.code",
+          "result": "unknown"
+        },
+        {
+          "jsonpath": "$.type",
+          "result": "unknown"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 18
+    },
+    {
+      "name": "delete_user_by_name",
+      "valid": true,
+      "hallucinated": "unknown",
+      "weak_assertion": false,
+      "needs_edit": false,
+      "path_check": "ok",
+      "assertion_fields": [
+        {
+          "jsonpath": "$.code",
+          "result": "unknown"
+        },
+        {
+          "jsonpath": "$.type",
+          "result": "unknown"
+        }
+      ],
+      "file": "projects\\petstore\\ai_cases\\batch4-repaired.yaml",
+      "index": 19
+    }
+  ]
+}
