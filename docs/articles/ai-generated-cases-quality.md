@@ -120,7 +120,7 @@ batch4 是干净对照：全新会话、`MiniMax-M3-Pro`、生成前未读仓库
 
 ### Spec 喂全
 
-如果让 AI 生成接口用例，至少把操作清单和响应 schema 都放进上下文。这次强接地两批 40/40 可加载、0 条幻觉，但也要看到 9 条（22.5%）弱断言里，5 条（5/9，55.6%）落在规范本身没有响应体 schema 的操作上（`DELETE /pet/{petId}`、`DELETE /store/order/{orderId}`、`GET /user/logout`、`PUT /user/{username}`、`DELETE /user/{username}`），另外 4 条（4/9，44.4%）对应的 200 响应在规范里有 body schema（`GET /store/inventory` 2 条、`GET /user/login` 1 条、`GET /pet/findByTags` 1 条）。所以「喂全」不只是把接口清单贴进去，还要尽量补上错误响应体和失败响应的 schema；对规范里确实没有 body 的操作，允许用 header 或 schema 级别的断言，别只剩一个状态码。
+如果让 AI 生成接口用例，至少把操作清单和响应 schema 都放进上下文。这次强接地两批 40/40 可加载、0 条幻觉，但也要看到 9 条（22.5%）弱断言的 operation 分布：5 条（5/9，55.6%）落在 200 响应没有 body schema 的操作上：`DELETE /pet/{petId}`（delete-pet）、`DELETE /store/order/{orderId}`（delete-order）、`GET /user/logout`（logout-user）、`PUT /user/{username}`（update-user）、`DELETE /user/{username}`（delete-user）；其余 4 条（4/9，44.4%）对应操作的 200 响应在规范里有 body schema：`GET /store/inventory` 2 条（get-store-inventory、get-inventory-shape）、`GET /user/login` 1 条（login-user，200 响应为 string）、`GET /pet/findByTags` 1 条（find-pets-by-tags-unknown，200 响应为 Pet 数组）。所以「喂全」不只是把接口清单贴进去，还要尽量补上错误响应体和失败响应的 schema；对规范里确实没有 body 的操作，允许用 header 或 schema 级别的断言，别只剩一个状态码。
 
 ### 弱断言门禁
 
