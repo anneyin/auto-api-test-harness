@@ -322,7 +322,17 @@ uv run --locked ah agent promote demo \
 uv run --locked ah agent revoke demo --promotion-id prom-<16位十六进制> --approve --reviewer alice
 ```
 
-`promote` 只新增 `data/agent_promoted/` 下的托管 YAML，拒绝同名或同 METHOD/path、拒绝覆盖，原子写入并生成 `report/agent_flow/promotions/` 审计回执；`TEST_ONLY` 或没有 `VERIFIED` live 证据的候选不能晋级。`revoke` 只把托管文件移动到 `report/agent_flow/promotions/revoked/`，保留可审计证据，不直接删除。
+`promote` 只新增 `data/agent_promoted/` 下的托管 YAML，拒绝同名或同 METHOD/path、拒绝覆盖，原子写入并生成 `report/agent_flow/promotions/` 审计回执；`TEST_ONLY` 或没有 `VERIFIED` live 证据的候选不能晋级。`revoke` 只把托管文件移动到 `report/agent_flow/promotions/revoked/`，保留可审计证据，不直接删除。晋级后再通过项目现有 pytest 入口做显式定向回归，必须指定入口，系统不会自动扩大范围：
+
+```bash
+uv run --locked ah agent regression <project> \
+  --promotion-id prom-<16位十六进制> \
+  --target test_<project>.py \
+  --json
+# 只有项目入口已获准访问真实环境时才加 --live。
+```
+
+回归报告写入 `report/agent_flow/promotions/regression/`，把候选验证证据和正式 pytest 回归证据分开保存。默认 hermetic 结果标记为 `TEST_ONLY`；只有显式 `--live` 且确实执行并通过用例时才标记 `VERIFIED`。promotion receipt 和审计日志会追加 regression 事件，并保留 JUnit/stdout/stderr 产物且做凭证脱敏。
 
 ### 可选 Laya 决策前置层
 
@@ -385,6 +395,7 @@ LLMOFF=1 uv run --locked pytest -q projects/example_api
 - [x] 执行 Harness（单接口 / 多步流程 / 多服务）
 - [x] 可验证回执与多格式报告
 - [x] Agent Loop 与用例演进（`ah evolve`）
+- [x] AgentFlow 人工晋级、撤销与定向回归证据
 - [x] 失败治理与自愈
 - [x] OpenAPI / HAR 契约与场景发现
 - [x] 变更驱动与长期回归

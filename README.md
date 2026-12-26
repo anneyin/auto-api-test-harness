@@ -388,7 +388,17 @@ uv run --locked ah agent promote demo \
 uv run --locked ah agent revoke demo --promotion-id prom-<16-hex> --approve --reviewer alice
 ```
 
-Promotion only creates a new managed file under `data/agent_promoted/`; it refuses duplicate names or operations, never overwrites existing files, writes an atomic receipt under `report/agent_flow/promotions/`, and revocation moves the managed file into `report/agent_flow/promotions/revoked/` rather than deleting it. A `TEST_ONLY` or unverified candidate cannot be promoted. Exit codes: `0` verified flow DONE, `2` confirmation declined or invalid settings, `3` aborted (including TEST_ONLY/evidence missing, non-retryable violations, and retry-budget exhaustion).
+Promotion only creates a new managed file under `data/agent_promoted/`; it refuses duplicate names or operations, never overwrites existing files, writes an atomic receipt under `report/agent_flow/promotions/`, and revocation moves the managed file into `report/agent_flow/promotions/revoked/` rather than deleting it. A `TEST_ONLY` or unverified candidate cannot be promoted. After promotion, run a deliberately targeted regression through the project's existing pytest entry; the target is required and is never auto-expanded:
+
+```bash
+uv run --locked ah agent regression <project> \
+  --promotion-id prom-<16-hex> \
+  --target test_<project>.py \
+  --json
+# Add --live only when the project's existing pytest entry is authorized for real traffic.
+```
+
+The regression report under `report/agent_flow/promotions/regression/` keeps candidate verification evidence separate from formal pytest evidence. Hermetic results are `TEST_ONLY`; only an explicit `--live` run with executed passing tests is `VERIFIED`. The promotion receipt and audit log receive a regression event, while JUnit/stdout/stderr artifacts are retained with credential redaction. Exit codes: `0` verified flow DONE, `2` confirmation declined or invalid settings, `3` aborted (including TEST_ONLY/evidence missing, non-retryable violations, and retry-budget exhaustion).
 
 ### Optional Laya decision gate
 
@@ -451,6 +461,7 @@ LLMOFF=1 uv run --locked pytest -q projects/example_api
 - [x] Execution harness (single interface / multi-step flow / multi-service)
 - [x] Verifiable receipts & multi-format reports
 - [x] Agent Loop & testcase evolution (`ah evolve`)
+- [x] Reviewed AgentFlow promotion, revocation and targeted regression evidence
 - [x] Failure governance & self-healing
 - [x] OpenAPI / HAR contract & scenario discovery
 - [x] Change-driven & long-running regression

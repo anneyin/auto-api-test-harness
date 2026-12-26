@@ -13,6 +13,7 @@ from ah.harness.tools import HarnessToolContext
 
 from .loop import AgentLoopRunner
 from .promotion import PromotionError, promote_candidate, revoke_promotion
+from .regression import RegressionError, run_promoted_regression
 
 
 def _build_context(project: str, *, snapshot_id: str = "") -> HarnessToolContext:
@@ -127,6 +128,42 @@ def _cmd_revoke(args: argparse.Namespace) -> int:
     return _emit_promotion(result, as_json=args.json)
 
 
+def _emit_regression(result: Any, *, as_json: bool) -> int:
+    data = result.to_dict()
+    if as_json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+    else:
+        counts = data["counts"]
+        print(
+            f"[ah agent regression] status={data['status']} "
+            f"verification={data['verification_status']} "
+            f"case={data['case_name']} "
+            f"tests={counts['tests']} passed={counts['passed']} "
+            f"failed={counts['failed']} skipped={counts['skipped']}"
+        )
+        if data.get("reason"):
+            print(f"reason: {data['reason']}")
+        if data.get("report_path"):
+            print(f"report: {data['report_path']}")
+    return 0 if data["status"] == "PASSED" else 3
+
+
+def _cmd_regression(args: argparse.Namespace) -> int:
+    try:
+        result = run_promoted_regression(
+            args.project,
+            args.promotion_id,
+            target=args.target,
+            live=args.live,
+            selector=args.selector,
+            timeout=args.timeout,
+        )
+    except (FileNotFoundError, RegressionError) as exc:
+        print(f"ah agent regression: {exc}", file=sys.stderr)
+        return 2
+    return _emit_regression(result, as_json=args.json)
+
+
 def _add_common_flags(p: argparse.ArgumentParser) -> None:
     p.add_argument("--snapshot", default="", help="锁定快照 ID（缺省按项目生成）。")
     p.add_argument(
@@ -184,6 +221,32 @@ def register(subparsers: Any) -> None:
     p_revoke.add_argument("--reviewer", default="", help="审核人标识（缺省使用当前账户）。")
     p_revoke.add_argument("--json", action="store_true", help="以 JSON 输出撤销回执。")
     p_revoke.set_defaults(func=_cmd_revoke)
+
+    p_regression = sub.add_parser(
+        "regression",
+        aliases=["regress"],
+        help="复用项目现有 pytest 入口，对一个已晋级用例做显式定向回归。",
+    )
+    p_regression.add_argument("project", help="项目名或路径。")
+    p_regression.add_argument("--promotion-id", required=True, help="晋级回执中的 promotion_id。")
+    p_regression.add_argument(
+        "--target",
+        required=True,
+        help="项目内已有的 pytest 文件或目录；必须显式指定，不自动扩大范围。",
+    )
+    p_regression.add_argument(
+        "--selector",
+        default="",
+        help="pytest -k 选择器；缺省使用晋级用例名。",
+    )
+    p_regression.add_argument(
+        "--live",
+        action="store_true",
+        help="显式启用项目 pytest 入口的真实巡检开关（默认 hermetic）。",
+    )
+    p_regression.add_argument("--timeout", type=int, default=600, help="pytest 超时秒数。")
+    p_regression.add_argument("--json", action="store_true", help="以 JSON 输出回归回执。")
+    p_regression.set_defaults(func=_cmd_regression)
 
     from .flow import register_flow
     register_flow(sub)
