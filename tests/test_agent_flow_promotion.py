@@ -148,3 +148,21 @@ def test_revoke_requires_explicit_approval(tmp_path):
         revoke_promotion(str(project), promoted.promotion_id)
 
     assert Path(promoted.output_path).is_file()
+
+
+def test_plaintext_credentials_are_rejected(tmp_path):
+    project = _project(tmp_path)
+    candidate = _candidate(project)
+    candidate.write_text(
+        "name: new-health\n"
+        "request: {method: GET, path: /health}\n"
+        "assert: {status_code: 200, jsonpath: {code: 0}}\n"
+        "tags: []\n"
+        "notes: 'token: hard-coded'\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(PromotionError, match="plaintext credential"):
+        promote_candidate(str(project), candidate, approve=True)
+
+    assert not (project / "data" / "agent_promoted").exists()
