@@ -379,7 +379,16 @@ LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent rca demo --snapshot snap-1 --js
 LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent heal demo users_single --json
 ```
 
-`ah agent loop <project> --requirement ... [--yes] [--stub]` runs the explicit state machine. AUTHOR output is isolated under `report/agent_flow/candidates/attempt-N/`, then checked by the normal YAML loader and mechanical assertion gate. The default is now hermetic stub execution; stub results are labeled `TEST_ONLY` and stop at `EVIDENCE_MISSING`, never reported as a business pass. For live candidate checks, explicitly pass both `--live-target https://<authorized-test-host>` and `--openapi <local-spec.json-or-yaml>`; only that exact base URL is used, redirects are disabled, and candidate method/path must exist in the contract. `LLMOFF=1` cannot be combined with live execution. Candidates are not promoted to `data/` automatically; rejected outputs leave a credential-redacted manifest. Exit codes: `0` verified flow DONE, `2` confirmation declined or invalid live settings, `3` aborted (including TEST_ONLY/evidence missing, non-retryable violations, and retry-budget exhaustion).
+`ah agent loop <project> --requirement ... [--yes] [--stub]` runs the explicit state machine. AUTHOR output is isolated under `report/agent_flow/candidates/attempt-N/`, then checked by the normal YAML loader and mechanical assertion gate. The default is now hermetic stub execution; stub results are labeled `TEST_ONLY` and stop at `EVIDENCE_MISSING`, never reported as a business pass. For live candidate checks, explicitly pass both `--live-target https://<authorized-test-host>` and `--openapi <local-spec.json-or-yaml>`; only that exact base URL is used, redirects are disabled, and candidate method/path must exist in the contract. `LLMOFF=1` cannot be combined with live execution. Candidates are not promoted to `data/` automatically; rejected outputs leave a credential-redacted manifest. After a live-verified candidate is reviewed, promotion is a separate explicit action:
+
+```bash
+uv run --locked ah agent promote demo \
+  --candidate projects/demo/report/agent_flow/candidates/attempt-1/case.yaml \
+  --approve --reviewer alice --json
+uv run --locked ah agent revoke demo --promotion-id prom-<16-hex> --approve --reviewer alice
+```
+
+Promotion only creates a new managed file under `data/agent_promoted/`; it refuses duplicate names or operations, never overwrites existing files, writes an atomic receipt under `report/agent_flow/promotions/`, and revocation moves the managed file into `report/agent_flow/promotions/revoked/` rather than deleting it. A `TEST_ONLY` or unverified candidate cannot be promoted. Exit codes: `0` verified flow DONE, `2` confirmation declined or invalid settings, `3` aborted (including TEST_ONLY/evidence missing, non-retryable violations, and retry-budget exhaustion).
 
 ### Optional Laya decision gate
 

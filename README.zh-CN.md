@@ -313,7 +313,16 @@ LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent rca demo --snapshot snap-1 --js
 LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent heal demo users_single --json
 ```
 
-`ah agent loop <project> --requirement ... [--yes] [--stub]` 运行显式状态机。AUTHOR 候选先隔离写入 `report/agent_flow/candidates/attempt-N/`，再通过正常 YAML loader 和断言机械门禁校验；EXECUTE 只跑候选，不跑正式 `data/` 套件，也不会自动晋级。默认使用本地桩；`--stub`、默认模式和 `LLMOFF=1` 的结果标记为 `TEST_ONLY`，VERIFY 会因 `EVIDENCE_MISSING` 中止，不能当作业务验证通过。实连必须同时显式指定 `--live-target https://<已授权测试主机>` 和 `--openapi <本地契约文件>`；只向该精确目标发送请求、关闭重定向，并要求候选 method/path 命中 OpenAPI。`LLMOFF=1` 与实连互斥。`flow.json` 会记录候选收集/执行计数、执行模式、验证状态、目标和契约哈希；被拒候选会留下脱敏 manifest。退出码：0 为可信执行通过，2 为确认拒绝或实连参数无效，3 为阻塞/失败（含 TEST_ONLY、证据缺失和重试耗尽）。
+`ah agent loop <project> --requirement ... [--yes] [--stub]` 运行显式状态机。AUTHOR 候选先隔离写入 `report/agent_flow/candidates/attempt-N/`，再通过正常 YAML loader 和断言机械门禁校验；EXECUTE 只跑候选，不跑正式 `data/` 套件，也不会自动晋级。默认使用本地桩；`--stub`、默认模式和 `LLMOFF=1` 的结果标记为 `TEST_ONLY`，VERIFY 会因 `EVIDENCE_MISSING` 中止，不能当作业务验证通过。实连必须同时显式指定 `--live-target https://<已授权测试主机>` 和 `--openapi <本地契约文件>`；只向该精确目标发送请求、关闭重定向，并要求候选 method/path 命中 OpenAPI。`LLMOFF=1` 与实连互斥。`flow.json` 会记录候选收集/执行计数、执行模式、验证状态、目标和契约哈希；被拒候选会留下脱敏 manifest。退出码：0 为可信执行通过，2 为确认拒绝或参数无效，3 为阻塞/失败（含 TEST_ONLY、证据缺失和重试耗尽）。候选不会自动写入正式用例；人工审核并确认 live 证据后，单独执行：
+
+```bash
+uv run --locked ah agent promote demo \
+  --candidate projects/demo/report/agent_flow/candidates/attempt-1/case.yaml \
+  --approve --reviewer alice --json
+uv run --locked ah agent revoke demo --promotion-id prom-<16位十六进制> --approve --reviewer alice
+```
+
+`promote` 只新增 `data/agent_promoted/` 下的托管 YAML，拒绝同名或同 METHOD/path、拒绝覆盖，原子写入并生成 `report/agent_flow/promotions/` 审计回执；`TEST_ONLY` 或没有 `VERIFIED` live 证据的候选不能晋级。`revoke` 只把托管文件移动到 `report/agent_flow/promotions/revoked/`，保留可审计证据，不直接删除。
 
 ### 可选 Laya 决策前置层
 
