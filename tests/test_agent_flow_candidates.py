@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -51,7 +52,8 @@ def test_author_candidate_is_materialized_and_is_the_executed_unit(tmp_path):
         stub=True,
     )
 
-    assert result.state.phase is Phase.DONE
+    assert result.state.phase is Phase.ABORTED
+    assert result.state.errors == (ErrorClass.EVIDENCE_MISSING,)
     assert result.executions[0].candidate_count == 1
     assert result.executions[0].collected_count == 1
     assert result.executions[0].executed_count == 1
@@ -66,12 +68,15 @@ def test_author_candidate_is_materialized_and_is_the_executed_unit(tmp_path):
     execution = report["executions"][0]
     assert execution["candidate_names"] == ["new-health"]
     assert execution["candidate_path"] == str(candidate_dir / "case.yaml")
+    assert execution["execution_mode"] == "stub"
+    assert execution["verification_status"] == "TEST_ONLY"
     assert report["candidate_paths"] == [str(candidate_dir)]
 
     verification = (project / "report" / "agent_flow" / "_verification.md").read_text(
         encoding="utf-8"
     )
     assert "candidate_execution_verified: True" in verification
+    assert "verification_status: TEST_ONLY" in verification
 
 
 def test_candidate_duplicate_formal_name_is_rejected_before_execute(tmp_path):
@@ -148,6 +153,12 @@ def test_retry_replaces_stale_attempt_artifacts_with_the_latest_candidate(tmp_pa
     project = _project(tmp_path)
     first = _proposal(case_name="first-attempt", assert_={"jsonpath": {"code": 1}})
     second = _proposal(case_name="second-attempt")
+    attempts = iter(
+        [
+            ExecutionResult(failed=1, failures=("first proposal failed",)),
+            ExecutionResult(passed=1),
+        ]
+    )
     result = run_flow(
         str(project),
         "add a case",
@@ -156,7 +167,7 @@ def test_retry_replaces_stale_attempt_artifacts_with_the_latest_candidate(tmp_pa
             default_text=json.dumps(second, ensure_ascii=False),
         ),
         confirm=lambda _analysis: True,
-        stub=True,
+        execute=lambda _analysis: next(attempts),
     )
 
     assert result.state.phase is Phase.DONE
@@ -168,8 +179,10 @@ def test_retry_replaces_stale_attempt_artifacts_with_the_latest_candidate(tmp_pa
     assert first_manifest["case_names"] == ["first-attempt"]
     assert second_manifest["case_names"] == ["second-attempt"]
     execution = result.executions[-1]
-    assert execution.candidate_names == ("second-attempt",)
-    assert execution.candidate_path == str(second_dir / "case.yaml")
+    assert execution.execution_mode == "injected"
+    assert json.loads((second_dir / "manifest.json").read_text(encoding="utf-8"))["case_names"] == [
+        "second-attempt"
+    ]
 
 
 def test_default_runner_does_not_accept_a_false_green_without_candidate_evidence(
@@ -180,7 +193,7 @@ def test_default_runner_does_not_accept_a_false_green_without_candidate_evidence
     monkeypatch.setattr(
         flow,
         "_run_candidate_suite",
-        lambda _bundle, *, stub: ExecutionResult(
+        lambda _bundle, *, stub, live_target=None, contract=None: ExecutionResult(
             passed=1,
             summary="fake green without candidate execution evidence",
         ),
@@ -198,7 +211,123 @@ def test_default_runner_does_not_accept_a_false_green_without_candidate_evidence
     )
 
     assert result.state.phase is Phase.ABORTED
-    assert result.state.errors == (ErrorClass.TEST_FAILURE,) * 3
-    assert len(result.executions) == 3
-    assert all(execution.passed == 1 for execution in result.executions)
-    assert all(execution.candidate_count == 0 for execution in result.executions)
+    assert result.state.errors == (ErrorClass.EVIDENCE_MISSING,)
+    assert len(result.executions) == 1
+    assert result.executions[0].passed == 1
+    assert result.executions[0].candidate_count == 0
+
+
+
+def _write_openapi(path: Path, api_path: str) -> Path:
+    path.write_text(
+        "openapi: 3.0.3\ninfo: {title: test, version: '1'}\npaths:\n"
+        f"  {api_path}:\n    get:\n      responses:\n"
+        "        '200': {description: ok}\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_candidate_outside_openapi_contract_is_rejected_before_execution(tmp_path):
+    project = _project(tmp_path)
+    contract = _write_openapi(tmp_path / "openapi.yaml", "/contracted")
+    result = run_flow(
+        str(project),
+        "add a health case",
+        model=DeterministicMockModel(turns=[{"json": _proposal()}]),
+        confirm=lambda _analysis: True,
+        stub=True,
+        openapi_path=contract,
+    )
+
+    assert result.state.phase is Phase.ABORTED
+    assert result.state.errors == (ErrorClass.ARCH_VIOLATION,)
+    assert result.executions == ()
+    assert "OpenAPI contract" in result.reason
+
+
+
+def test_candidate_literal_path_matches_openapi_template(tmp_path, monkeypatch):
+    monkeypatch.delenv("LLMOFF", raising=False)
+    project = _project(tmp_path)
+    contract = _write_openapi(tmp_path / "openapi.yaml", "/users/{id}")
+    proposal = _proposal(
+        case_name="user-health",
+        path="/users/42",
+        request={"method": "GET", "path": "/users/42"},
+    )
+
+    def fake_run_cases(cases, *, client):
+        return [
+            SimpleNamespace(
+                result="PASS",
+                status="executed",
+                attempts=1,
+                failure_msg=None,
+                name=cases[0].name,
+            )
+        ]
+
+    monkeypatch.setattr(flow, "run_cases", fake_run_cases)
+    result = run_flow(
+        str(project),
+        "add a user case",
+        model=DeterministicMockModel(turns=[{"json": proposal}]),
+        confirm=lambda _analysis: True,
+        live_target="https://qa.example.test",
+        openapi_path=contract,
+    )
+
+    assert result.state.phase is Phase.DONE
+    assert result.executions[0].verification_status == "VERIFIED"
+
+def test_live_execution_requires_openapi_and_rejects_llm_off(tmp_path):
+    project = _project(tmp_path)
+    with pytest.raises(ValueError, match="LLMOFF"):
+        run_flow(
+            str(project),
+            "add a case",
+            live_target="https://qa.example.test",
+            openapi_path=_write_openapi(tmp_path / "openapi.yaml", "/health"),
+        )
+
+
+def test_live_execution_is_scoped_to_explicit_target_and_contract(tmp_path, monkeypatch):
+    project = _project(tmp_path)
+    monkeypatch.delenv("LLMOFF", raising=False)
+    contract = _write_openapi(tmp_path / "openapi.yaml", "/health")
+    observed = {}
+
+    def fake_run_cases(cases, *, client):
+        observed["case_names"] = [case.name for case in cases]
+        observed["base_url"] = client.base_url
+        return [
+            SimpleNamespace(
+                result="PASS",
+                status="executed",
+                attempts=1,
+                failure_msg=None,
+                name=cases[0].name,
+            )
+        ]
+
+    monkeypatch.setattr(flow, "run_cases", fake_run_cases)
+    result = run_flow(
+        str(project),
+        "add a health case",
+        model=DeterministicMockModel(turns=[{"json": _proposal()}]),
+        confirm=lambda _analysis: True,
+        live_target="https://qa.example.test/api",
+        openapi_path=contract,
+    )
+
+    assert result.state.phase is Phase.DONE
+    assert observed == {
+        "case_names": ["new-health"],
+        "base_url": "https://qa.example.test/api",
+    }
+    execution = result.executions[0]
+    assert execution.execution_mode == "live"
+    assert execution.verification_status == "VERIFIED"
+    assert execution.target == "https://qa.example.test/api"
+    assert execution.contract_path == str(contract.resolve())

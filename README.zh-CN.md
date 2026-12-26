@@ -313,7 +313,7 @@ LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent rca demo --snapshot snap-1 --js
 LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent heal demo users_single --json
 ```
 
-`ah agent loop <project> --requirement ... [--yes] [--stub]` 会按 `ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE` 运行。AUTHOR 产物会先写入 `report/agent_flow/candidates/attempt-N/`，再用正常 YAML loader 和断言机械门禁校验；EXECUTE 默认只执行候选，不直接跑正式 `data/` 套件，也不会自动晋级覆盖正式用例。离线验收使用 `--stub`；设置 `LLMOFF=1` 时 AgentFlow 也会自动走本地桩。`flow.json` 的 `executions` 会记录 `candidate_count`、`collected_count`、`executed_count`、`candidate_names` 和 `candidate_path`，用于防止原有套件通过但候选未执行的假绿；被拒绝的候选会在对应 attempt 目录留下不含凭证的 `manifest.json`。
+`ah agent loop <project> --requirement ... [--yes] [--stub]` 运行显式状态机。AUTHOR 候选先隔离写入 `report/agent_flow/candidates/attempt-N/`，再通过正常 YAML loader 和断言机械门禁校验；EXECUTE 只跑候选，不跑正式 `data/` 套件，也不会自动晋级。默认使用本地桩；`--stub`、默认模式和 `LLMOFF=1` 的结果标记为 `TEST_ONLY`，VERIFY 会因 `EVIDENCE_MISSING` 中止，不能当作业务验证通过。实连必须同时显式指定 `--live-target https://<已授权测试主机>` 和 `--openapi <本地契约文件>`；只向该精确目标发送请求、关闭重定向，并要求候选 method/path 命中 OpenAPI。`LLMOFF=1` 与实连互斥。`flow.json` 会记录候选收集/执行计数、执行模式、验证状态、目标和契约哈希；被拒候选会留下脱敏 manifest。退出码：0 为可信执行通过，2 为确认拒绝或实连参数无效，3 为阻塞/失败（含 TEST_ONLY、证据缺失和重试耗尽）。
 
 ### 可选 Laya 决策前置层
 

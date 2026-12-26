@@ -9,8 +9,10 @@ ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE
 - ``ARCH_VIOLATION`` / ``ASSERTION_WEAKENED`` / ``EVIDENCE_MISSING`` / ``AGENT_DEGRADED``
   不计重试直接中止；``TEST_FAILURE`` 计入重试并回到 AUTHOR（上一轮失败用例塞进 prompt），
   超过 ``FlowBudget.max_retries`` 即中止。
-- CLI 退出码：``0`` = DONE；``2`` = ANALYZE 后确认被拒（含非交互 stdin，无 errors）；
-  ``3`` = 带 errors 中止（不可重试错误，或 TEST_FAILURE 重试超预算）。
+- 默认用本地桩执行并标为 ``TEST_ONLY``；只有显式 ``live_target`` + OpenAPI 契约才实连，
+  且只向该目标发送请求、禁止重定向。桩结果以 ``EVIDENCE_MISSING`` 中止，不能假报业务通过。
+- CLI 退出码：``0`` = 可信 DONE；``2`` = 确认被拒或参数无效；``3`` = 带 errors 中止，
+  包括 ``TEST_ONLY`` / ``EVIDENCE_MISSING``、不可重试错误或 ``TEST_FAILURE`` 超预算。
 - 任何出口都会落盘 ``report/agent_flow/flow.json``（含 ABORTED），保留 errors / retries /
   reason / candidate_paths / executions 作为失败证据。
 - ANALYZE / VERIFY 各产出一份交接产物（``_analysis.md`` / ``_verification.md``）；
@@ -43,8 +45,9 @@ from pydantic import ValidationError
 from ah.evolution import load_project_cases, resolve_project_dir
 from ah.harness.http import HTTPClient
 from ah.harness.loader import Case, load_cases
-from ah.harness.tools import HarnessToolContext
+from ah.harness.tools import HarnessToolContext, openapi_operation_matches
 from ah.quality.health import check_case_mechanical_gate
+from ah.scenario.catalog import load_catalog
 from ah.scheduler import run_cases
 
 from .analyzer import build_analysis_prompt, build_analyzer_agent
@@ -175,6 +178,18 @@ class ExecutionResult:
     executed_count: int = 0
     candidate_names: tuple[str, ...] = ()
     candidate_path: str = ""
+    execution_mode: str = "injected"
+    verification_status: str = "UNVERIFIED"
+    target: str = ""
+    contract_path: str = ""
+    contract_hash: str = ""
+
+
+@dataclass(frozen=True)
+class _OpenAPIContract:
+    path: Path
+    spec_hash: str
+    operations: frozenset[tuple[str, str]]
 
 
 @dataclass(frozen=True)
@@ -244,8 +259,24 @@ def run_flow(
     execute: Optional[Callable[[Analysis], ExecutionResult]] = None,
     build_analysis: Optional[Callable[[Analysis], AnalysisArtifact]] = None,
     stub: bool = False,
+    live_target: Optional[str] = None,
+    openapi_path: Optional[Union[str, Path]] = None,
 ) -> FlowResult:
-    """Run the controlled loop; ``execute`` remains an explicit test hook."""
+    """Run the controlled loop; live HTTP requires an exact target and OpenAPI file.
+
+    Without ``live_target`` the default runner is hermetic and test-only. ``stub`` is
+    retained as an explicit spelling for that mode; it is mutually exclusive with live.
+    """
+    if stub and live_target:
+        raise ValueError("--stub and --live-target are mutually exclusive")
+    normalized_target = _normalize_live_target(live_target) if live_target else None
+    if normalized_target and _env_flag("LLMOFF"):
+        raise ValueError("live execution is disabled while LLMOFF=1")
+    if normalized_target and openapi_path is None:
+        raise ValueError("live execution requires --openapi with an OpenAPI contract file")
+    contract = _load_openapi_contract(openapi_path) if openapi_path is not None else None
+    if normalized_target and contract is None:
+        raise ValueError("live execution requires a usable OpenAPI contract")
     analysis = analyze(project, requirement)
     approved = tuple(
         dict.fromkeys(
@@ -313,12 +344,12 @@ def run_flow(
         )
     state = step(state, FlowEvent.CONFIRM)
 
-    ctx = _build_context(analysis)
+    ctx = _build_context(analysis, contract)
     author_model = model or build_model(
         "strong",
         default_mock_text=json.dumps(_offline_proposal(), ensure_ascii=False),
     )
-    use_stub = bool(stub) or _env_flag("LLMOFF")
+    use_stub = normalized_target is None
     executions: list[ExecutionResult] = []
     proposal: Optional[dict[str, Any]] = None
     candidate_paths: list[Path] = []
@@ -330,7 +361,12 @@ def run_flow(
     def default_runner(_analysis: Analysis) -> ExecutionResult:
         if current_candidate is None:
             raise RuntimeError("candidate is not materialized before EXECUTE")
-        return _run_candidate_suite(current_candidate, stub=use_stub)
+        return _run_candidate_suite(
+            current_candidate,
+            stub=use_stub,
+            live_target=normalized_target,
+            contract=contract,
+        )
 
     runner = execute or default_runner
 
@@ -388,6 +424,7 @@ def run_flow(
                     analysis,
                     candidate_proposal,
                     attempt=attempt,
+                    contract=contract,
                 )
                 proposal = candidate_proposal
             except (OSError, ValueError, yaml.YAMLError) as exc:
@@ -430,10 +467,12 @@ def run_flow(
             )
         executions.append(execution)
         state = step(state, FlowEvent.EXECUTE_DONE)
-        verified = _execution_verified(execution, require_candidate=execute is None)
-        state = step(
-            state, FlowEvent.VERIFY_PASSED if verified else ErrorClass.TEST_FAILURE
-        )
+        if execute is None and execution.verification_status != "VERIFIED":
+            verify_event: Union[FlowEvent, ErrorClass] = ErrorClass.EVIDENCE_MISSING
+        else:
+            verified = _execution_verified(execution, require_candidate=execute is None)
+            verify_event = FlowEvent.VERIFY_PASSED if verified else ErrorClass.TEST_FAILURE
+        state = step(state, verify_event)
         _write_verification_artifact(
             analysis,
             _build_verification_artifact(
@@ -441,7 +480,13 @@ def run_flow(
             ),
         )
         if state.phase is Phase.ABORTED:
-            reason = execution.summary or "no test executed"
+            if state.errors and state.errors[-1] is ErrorClass.EVIDENCE_MISSING:
+                reason = (
+                    "candidate execution is TEST_ONLY; business verification evidence "
+                    f"is missing: {execution.summary or 'no test executed'}"
+                )
+            else:
+                reason = execution.summary or "no test executed"
         elif state.phase is Phase.AUTHOR:
             prior_failures = execution.failures
             prior_summary = (
@@ -491,14 +536,57 @@ def _confirm_from_terminal(analysis: Analysis) -> bool:
     return answer.strip().lower() in {"y", "yes"}
 
 
-def _build_context(analysis: Analysis) -> HarnessToolContext:
+def _build_context(
+    analysis: Analysis, contract: Optional[_OpenAPIContract] = None
+) -> HarnessToolContext:
+    operations = set(contract.operations) if contract is not None else None
+    paths = {path for _method, path in operations} if operations is not None else set()
     return HarnessToolContext(
         snapshot_id=analysis.snapshot_id,
         project_dir=analysis.project_dir,
         cases={c.name: c for c in analysis.cases},
+        openapi_paths=paths,
+        openapi_operations=operations,
         drafts_dir=analysis.project_dir / "drafts",
         report_dir=analysis.project_dir / "report",
     )
+
+
+def _normalize_live_target(value: str) -> str:
+    """Validate the explicitly authorized live base URL and reject embedded credentials."""
+    if not isinstance(value, str) or not value.strip() or any(ch.isspace() for ch in value):
+        raise ValueError("live target must be an absolute http(s) URL without whitespace")
+    parsed = urlsplit(value.strip())
+    if (
+        parsed.scheme.lower() not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise ValueError(
+            "live target must be an http(s) base URL without credentials, query, or fragment"
+        )
+    return f"{parsed.scheme.lower()}://{parsed.netloc}{parsed.path.rstrip('/')}"
+
+
+def _load_openapi_contract(value: Union[str, Path]) -> _OpenAPIContract:
+    """Load a local OpenAPI contract through the harness catalog normalizer."""
+    path = Path(value).expanduser().resolve()
+    if not path.is_file():
+        raise ValueError(f"OpenAPI contract file does not exist: {path}")
+    try:
+        catalog = load_catalog(path)
+    except (OSError, TypeError, ValueError, yaml.YAMLError) as exc:
+        raise ValueError(f"OpenAPI contract could not be loaded: {exc}") from exc
+    operations = frozenset(
+        (str(operation["method"]).upper(), str(operation["path"]))
+        for operation in catalog.get("operations", [])
+    )
+    if not operations:
+        raise ValueError("OpenAPI contract contains no usable operations")
+    return _OpenAPIContract(path=path, spec_hash=str(catalog["spec_hash"]), operations=operations)
 
 
 def _case_target(case: Case) -> str:
@@ -587,7 +675,9 @@ def _build_verification_artifact(
     *,
     attempt: int,
 ) -> VerificationArtifact:
-    if execution.failed:
+    if ErrorClass.EVIDENCE_MISSING in state.errors:
+        verdict = "UNVERIFIED"
+    elif execution.failed:
         verdict = "FAIL"
     elif execution.passed:
         verdict = "PASS"
@@ -609,9 +699,12 @@ def _build_verification_artifact(
             "executed_count": execution.executed_count,
             "candidate_names": list(execution.candidate_names),
             "candidate_path": execution.candidate_path,
-            "candidate_execution_verified": _execution_verified(
-                execution, require_candidate=True
-            ),
+            "execution_mode": execution.execution_mode,
+            "verification_status": execution.verification_status,
+            "target": execution.target,
+            "contract_path": execution.contract_path,
+            "contract_hash": execution.contract_hash,
+            "candidate_execution_verified": _candidate_execution_complete(execution),
         },
     )
 
@@ -815,6 +908,7 @@ def _materialize_candidate(
     proposal: Mapping[str, Any],
     *,
     attempt: int,
+    contract: Optional[_OpenAPIContract] = None,
 ) -> _CandidateBundle:
     """Write one isolated candidate and validate it with the normal YAML loader."""
     candidate_dir = _prepare_candidate_directory(analysis, attempt)
@@ -824,6 +918,17 @@ def _materialize_candidate(
         raise ValueError("candidate contains a plaintext credential")
 
     payload = _candidate_payload(proposal, {case.name for case in analysis.cases})
+    operation = (
+        str(payload["request"]["method"]).upper(),
+        str(payload["request"]["path"]),
+    )
+    if contract is not None and not openapi_operation_matches(
+        contract.operations, operation[0], operation[1]
+    ):
+        raise ValueError(
+            f"candidate operation {operation[0]} {operation[1]} is not present "
+            "in the OpenAPI contract"
+        )
     case_file = candidate_dir / "case.yaml"
     _assert_within(case_file, candidate_dir)
     case_file.write_text(
@@ -851,6 +956,8 @@ def _materialize_candidate(
         "case_names": [loaded.name],
         "source": "AuthorAgent",
         "validated": True,
+        "contract_path": str(contract.path) if contract is not None else "",
+        "contract_hash": contract.spec_hash if contract is not None else "",
     }
     (candidate_dir / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
@@ -859,17 +966,34 @@ def _materialize_candidate(
     return _CandidateBundle(directory=candidate_dir, case_file=case_file, cases=cases)
 
 
-def _run_candidate_suite(bundle: _CandidateBundle, *, stub: bool) -> ExecutionResult:
-    """Execute only the materialized candidate, never the formal data/ suite."""
+def _run_candidate_suite(
+    bundle: _CandidateBundle,
+    *,
+    stub: bool,
+    live_target: Optional[str] = None,
+    contract: Optional[_OpenAPIContract] = None,
+) -> ExecutionResult:
+    """Execute only the candidate, using either hermetic TEST_ONLY or scoped live HTTP."""
     raw: Optional[httpx.Client] = None
     client: Optional[HTTPClient] = None
+    target = "http://agent-loop.stub" if stub else str(live_target or "")
+    if not stub and (not target or contract is None):
+        raise ValueError("live candidate execution requires a target and OpenAPI contract")
     try:
         if stub:
             transport = httpx.MockTransport(
                 lambda _request: httpx.Response(200, json={"code": 0})
             )
-            raw = httpx.Client(transport=transport, base_url="http://agent-loop.stub")
-            client = HTTPClient("http://agent-loop.stub", client=raw)
+            raw = httpx.Client(
+                transport=transport,
+                base_url=target,
+                follow_redirects=False,
+            )
+        else:
+            # Keep redirects disabled so a configured server cannot move this request
+            # outside the exact target explicitly authorized by the caller.
+            raw = httpx.Client(follow_redirects=False)
+        client = HTTPClient(target, client=raw)
         records = run_cases(list(bundle.cases), client=client)
     finally:
         if raw is not None:
@@ -885,9 +1009,12 @@ def _run_candidate_suite(bundle: _CandidateBundle, *, stub: bool) -> ExecutionRe
     executed = sum(
         1 for record in records if record.status == "executed" and record.attempts > 0
     )
+    mode = "stub" if stub else "live"
+    verification_status = "TEST_ONLY" if stub else "VERIFIED"
     summary = (
-        f"candidates={len(bundle.cases)}, collected={len(records)}, executed={executed}, "
-        f"{passed} passed, {len(failed_records)} failed, {skipped} skipped"
+        f"mode={mode}, candidates={len(bundle.cases)}, collected={len(records)}, "
+        f"executed={executed}, {passed} passed, {len(failed_records)} failed, "
+        f"{skipped} skipped"
     )
     return ExecutionResult(
         passed=passed,
@@ -900,6 +1027,19 @@ def _run_candidate_suite(bundle: _CandidateBundle, *, stub: bool) -> ExecutionRe
         executed_count=executed,
         candidate_names=tuple(case.name for case in bundle.cases),
         candidate_path=str(bundle.case_file),
+        execution_mode=mode,
+        verification_status=verification_status,
+        target=target,
+        contract_path=str(contract.path) if contract is not None else "",
+        contract_hash=contract.spec_hash if contract is not None else "",
+    )
+
+
+def _candidate_execution_complete(execution: ExecutionResult) -> bool:
+    return (
+        execution.candidate_count > 0
+        and execution.collected_count == execution.candidate_count
+        and execution.executed_count > 0
     )
 
 
@@ -909,9 +1049,8 @@ def _execution_verified(execution: ExecutionResult, *, require_candidate: bool) 
     if not require_candidate:
         return True
     return (
-        execution.candidate_count > 0
-        and execution.collected_count == execution.candidate_count
-        and execution.executed_count > 0
+        execution.verification_status == "VERIFIED"
+        and _candidate_execution_complete(execution)
     )
 
 
@@ -1023,6 +1162,8 @@ def _cmd_loop(args: argparse.Namespace) -> int:
             auto_yes=args.yes,
             approved_modifications=args.approve_modify,
             stub=args.stub,
+            live_target=args.live_target,
+            openapi_path=args.openapi,
         )
     except (FileNotFoundError, ValueError) as exc:
         print(f"ah agent loop: {exc}", file=sys.stderr)
@@ -1047,10 +1188,23 @@ def register_flow(agent_sub: Any) -> None:
         metavar="METHOD /path",
         help="外部批准可 MODIFY 的 target；可重复传入，默认不允许模型修改。",
     )
-    p_loop.add_argument(
+    mode = p_loop.add_mutually_exclusive_group()
+    mode.add_argument(
         "--stub",
         action="store_true",
-        help="只执行 report/agent_flow/candidates 下的候选，并使用本地 HTTP 桩。",
+        help="使用本地 HTTP 桩；结果只标记 TEST_ONLY，不会作为业务验证通过。",
+    )
+    mode.add_argument(
+        "--live-target",
+        default=None,
+        metavar="BASE_URL",
+        help="显式授权候选请求的唯一 http(s) 目标；必须同时提供 --openapi。",
+    )
+    p_loop.add_argument(
+        "--openapi",
+        default=None,
+        metavar="FILE",
+        help="本地 OpenAPI JSON/YAML 契约；候选 METHOD/path 必须在契约中。",
     )
     p_loop.add_argument("--json", action="store_true", help="以 JSON 格式输出 FlowResult。")
     p_loop.set_defaults(func=_cmd_loop)

@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Optional
+from urllib.parse import urlsplit
 
 from agents import RunContextWrapper, function_tool
 
@@ -40,6 +41,7 @@ class HarnessToolContext:
     cases: dict[str, Case] = field(default_factory=dict)
     history_rows: list[dict[str, Any]] = field(default_factory=list)
     openapi_paths: set[str] = field(default_factory=set)
+    openapi_operations: Optional[set[tuple[str, str]]] = None
     drafts_dir: Optional[Path] = None
     report_dir: Optional[Path] = None
     client: Optional[HTTPClient] = None
@@ -55,6 +57,42 @@ class HarnessToolContext:
 
 def _json_str(payload: Any) -> str:
     return json.dumps(payload, ensure_ascii=False)
+
+
+def openapi_operation_matches(
+    operations: Optional[Iterable[tuple[str, str]]], method: str, path: str
+) -> bool:
+    """Match an HTTP operation against exact or templated OpenAPI paths.
+
+    A candidate such as ``/users/42`` is allowed to match ``/users/{id}``, while
+    the method remains exact. Query strings are ignored because OpenAPI ``paths``
+    describe the path template, not the query encoding.
+    """
+    if operations is None:
+        return True
+    candidate_method = str(method).upper()
+    candidate_path = urlsplit(str(path)).path or "/"
+    candidate_parts = _path_parts(candidate_path)
+    for operation_method, operation_path in operations:
+        if str(operation_method).upper() != candidate_method:
+            continue
+        template_parts = _path_parts(str(operation_path))
+        if len(candidate_parts) != len(template_parts):
+            continue
+        if all(
+            template.startswith("{") and template.endswith("}")
+            or template == candidate
+            for template, candidate in zip(template_parts, candidate_parts)
+        ):
+            return True
+    return False
+
+
+def _path_parts(path: str) -> list[str]:
+    normalized = path.split("?", 1)[0].strip()
+    if normalized in {"", "/"}:
+        return []
+    return [part for part in normalized.strip("/").split("/") if part]
 
 
 # ───────────────────────── L0 只读查证工具 ─────────────────────────

@@ -36,18 +36,19 @@
 
 ## 快速演示
 
-一条命令跑完「分析 → 确认 → 生成 → 执行 → 验证 → 报告」闭环（`LLMOFF=1` 离线、零网络）：
+下面命令以 `LLMOFF=1` 离线跑通分析、候选生成和桩执行；它会在 VERIFY 标记 `TEST_ONLY` 并以 `EVIDENCE_MISSING` 中止，**不是业务验证通过**：
 
 ```bash
-LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent loop demo --requirement "给商品分页补边界用例" --yes
+LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent loop demo --requirement "给商品分页补边界用例" --yes --stub
 ```
 
 ```text
-[ah agent loop] phase=DONE retries=0 errors=0 project=demo proposal=llm-off-placeholder execution=1 passed/0 failed/0 skipped
+[ah agent loop] phase=ABORTED retries=0 errors=1 project=demo proposal=llm-off-placeholder execution=1 passed/0 failed/0 skipped
+reason: mode=stub ...
 report: projects\demo\report\agent_flow\flow.json
 ```
 
-退出码 0，产物落在 `projects/demo/report/agent_flow/`；生成的候选只写入 `candidates/attempt-1/`，不会自动覆盖正式 `data/`。
+该离线命令返回退出码 3；产物落在 `projects/demo/report/agent_flow/`，候选只写入 `candidates/attempt-1/`，不会自动覆盖正式 `data/`。只有显式给出受控目标与契约才会进行实连，例如 `ah agent loop demo --requirement "..." --live-target https://qa.example.test --openapi projects/demo/examples/store.openapi.yaml`。实连目标由 `--live-target` 精确限定；候选方法和路径必须命中 `--openapi`，且关闭重定向。`--stub`、默认模式和 `LLMOFF=1` 都只用于 TEST_ONLY 管线验收。
 
 ### 1. 状态机走完了七段
 
@@ -378,7 +379,7 @@ LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent rca demo --snapshot snap-1 --js
 LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent heal demo users_single --json
 ```
 
-`ah agent loop <project> --requirement ... [--yes] [--stub]` drives the explicit flow state machine (ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE). AUTHOR output is materialized under `report/agent_flow/candidates/attempt-N/`, validated by the normal YAML loader and mechanical assertion gate, and the default EXECUTE phase runs that candidate instead of the formal `data/` suite. Use `--stub` (or `LLMOFF=1` for hermetic offline runs) to avoid real HTTP. Candidates are not promoted to `data/` automatically; each execution records the candidate case path, and rejected outputs leave a credential-redacted `manifest.json` in their attempt directory. It exits `0` on DONE, `2` when the single post-ANALYZE confirmation is declined (including non-interactive stdin), and `3` when it aborts with errors (non-retryable error class or retry budget exceeded).
+`ah agent loop <project> --requirement ... [--yes] [--stub]` runs the explicit state machine. AUTHOR output is isolated under `report/agent_flow/candidates/attempt-N/`, then checked by the normal YAML loader and mechanical assertion gate. The default is now hermetic stub execution; stub results are labeled `TEST_ONLY` and stop at `EVIDENCE_MISSING`, never reported as a business pass. For live candidate checks, explicitly pass both `--live-target https://<authorized-test-host>` and `--openapi <local-spec.json-or-yaml>`; only that exact base URL is used, redirects are disabled, and candidate method/path must exist in the contract. `LLMOFF=1` cannot be combined with live execution. Candidates are not promoted to `data/` automatically; rejected outputs leave a credential-redacted manifest. Exit codes: `0` verified flow DONE, `2` confirmation declined or invalid live settings, `3` aborted (including TEST_ONLY/evidence missing, non-retryable violations, and retry-budget exhaustion).
 
 ### Optional Laya decision gate
 

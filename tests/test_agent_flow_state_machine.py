@@ -497,15 +497,16 @@ def test_cli_agent_loop_runs_offline_end_to_end(tmp_path, monkeypatch, capsys):
         ["agent", "loop", project, "--requirement", "补充订单列表用例", "--yes", "--json"]
     )
 
-    assert code == 0
+    assert code == 3
     payload = json.loads(capsys.readouterr().out)
-    assert payload["phase"] == "DONE"
-    assert payload["retries"] == 0 and payload["errors"] == []
+    assert payload["phase"] == "ABORTED"
+    assert payload["retries"] == 0 and payload["errors"] == ["EVIDENCE_MISSING"]
     assert payload["history"] == [
-        "ANALYZE", "AWAIT_CONFIRM", "AUTHOR", "EXECUTE", "VERIFY", "REPORT", "DONE",
+        "ANALYZE", "AWAIT_CONFIRM", "AUTHOR", "EXECUTE", "VERIFY", "ABORTED",
     ]
     execution = payload["executions"][-1]
     assert execution["failed"] == 0 and execution["passed"] > 0
+    assert execution["verification_status"] == "TEST_ONLY"
     assert payload["proposal"]["modeling_notes"]
     assert payload["report_path"].startswith(str(tmp_path))
     assert Path(payload["report_path"]).is_file()

@@ -21,7 +21,7 @@ from agents import (
 )
 
 from ah.harness.loader import Case
-from ah.harness.tools import HarnessToolContext
+from ah.harness.tools import HarnessToolContext, openapi_operation_matches
 from ah.quality.health import check_case_mechanical_gate
 
 _SECRET_PATTERNS = (
@@ -159,8 +159,19 @@ async def _check_author_anti_hallucination(
 ) -> GuardrailFunctionOutput:
     hctx = ctx.context
     path = str(getattr(agent_output, "path", "") or "")
-    method = str(getattr(agent_output, "method", "GET") or "GET")
-    if hctx.openapi_paths and path not in hctx.openapi_paths:
+    method = str(getattr(agent_output, "method", "GET") or "GET").upper()
+    if hctx.openapi_operations is not None:
+        if not openapi_operation_matches(hctx.openapi_operations, method, path):
+            return GuardrailFunctionOutput(
+                output_info={
+                    "reason": (
+                        "hallucinated operation not in OpenAPI contract: "
+                        f"{method} {path!r}"
+                    )
+                },
+                tripwire_triggered=True,
+            )
+    elif hctx.openapi_paths and path not in hctx.openapi_paths:
         return GuardrailFunctionOutput(
             output_info={"reason": f"hallucinated path not in OpenAPI contract: {path!r}"},
             tripwire_triggered=True,
