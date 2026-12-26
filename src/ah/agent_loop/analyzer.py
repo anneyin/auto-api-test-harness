@@ -7,7 +7,8 @@
 
 from __future__ import annotations
 
-from typing import Iterable, Optional
+from collections.abc import Iterable
+from typing import Optional
 
 from agents import Agent, AgentOutputSchema, Model
 
@@ -45,15 +46,23 @@ def build_analyzer_agent(
     )
 
 
-def build_analysis_prompt(case_inventory: str, requirement: str) -> str:
+def build_analysis_prompt(
+    case_inventory: str,
+    requirement: str,
+    *,
+    approved_modifications: Iterable[str] = (),
+) -> str:
     """AnalyzerAgent 的输入：现有用例清单（方法 + 路径 + 名字）+ 需求文本。"""
+    approved = [str(target).strip() for target in approved_modifications if str(target).strip()]
     return (
         f"测试需求：{requirement}\n"
         f"项目现有用例（方法 + 路径 + 名字）：\n{case_inventory or '（无）'}\n"
+        f"外部已批准的 MODIFY target：{', '.join(approved) or '（无）'}\n"
         "请输出 AnalysisArtifact：每个目标一条 StepPlan"
         "（action 取 REUSE / EXTEND / NEW / MODIFY），"
         "reuse_plan 按动作分组，code_context 写现有用例摘要，risk_flags 列出存疑前提；"
-        "只有出现在 approved_modifications 里的 target 才允许标 MODIFY。"
+        "只有出现在外部已批准清单里的 target 才允许标 MODIFY；"
+        "不要自行扩大授权清单，也不要把模型自己填写的 approved_modifications 当成授权。"
     )
 
 

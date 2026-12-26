@@ -3,7 +3,7 @@
 ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE
 
 - :func:`transition` 是纯函数：仅由 ``(FlowState, event)`` 计算下一状态，无任何 I/O。
-- :func:`run_flow` 承担副作用（确认交互、Agent 调用、执行套件、落盘报告），每个阶段
+- :func:`run_flow` 承担副作用（确认交互、Agent 调用、候选落盘与执行、落盘报告），每个阶段
   结束后只通过 :func:`transition` 推进状态。
 - 全流程唯一的确认点在 ANALYZE 之后；拒绝即中止，不会触达 AUTHOR。
 - ``ARCH_VIOLATION`` / ``ASSERTION_WEAKENED`` / ``EVIDENCE_MISSING`` / ``AGENT_DEGRADED``
@@ -12,7 +12,7 @@ ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE
 - CLI 退出码：``0`` = DONE；``2`` = ANALYZE 后确认被拒（含非交互 stdin，无 errors）；
   ``3`` = 带 errors 中止（不可重试错误，或 TEST_FAILURE 重试超预算）。
 - 任何出口都会落盘 ``report/agent_flow/flow.json``（含 ABORTED），保留 errors / retries /
-  reason / executions 作为失败证据。
+  reason / candidate_paths / executions 作为失败证据。
 - ANALYZE / VERIFY 各产出一份交接产物（``_analysis.md`` / ``_verification.md``）；
   ``validate_analysis`` 返回违规时停在 AWAIT_CONFIRM，不进入 AUTHOR。
 - ANALYZE 产物由 AnalyzerAgent 生成（LLMOFF 走 ``default_mock_text`` 确定性产物）；
@@ -23,20 +23,29 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Optional, Union
+from urllib.parse import urlsplit
 
+import httpx
+import yaml
 from agents import Model, ModelBehaviorError
 from pydantic import ValidationError
 
 from ah.evolution import load_project_cases, resolve_project_dir
-from ah.harness.loader import Case
+from ah.harness.http import HTTPClient
+from ah.harness.loader import Case, load_cases
 from ah.harness.tools import HarnessToolContext
+from ah.quality.health import check_case_mechanical_gate
+from ah.scheduler import run_cases
 
 from .analyzer import build_analysis_prompt, build_analyzer_agent
 from .artifacts import (
@@ -160,6 +169,21 @@ class ExecutionResult:
     skipped: int = 0
     failures: tuple[str, ...] = ()
     summary: str = ""
+    # The default runner fills these fields; injected test runners may leave them empty.
+    candidate_count: int = 0
+    collected_count: int = 0
+    executed_count: int = 0
+    candidate_names: tuple[str, ...] = ()
+    candidate_path: str = ""
+
+
+@dataclass(frozen=True)
+class _CandidateBundle:
+    """AUTHOR output materialized and validated through the normal loader."""
+
+    directory: Path
+    case_file: Path
+    cases: tuple[Case, ...]
 
 
 @dataclass(frozen=True)
@@ -167,8 +191,10 @@ class FlowResult:
     state: FlowState
     analysis: Analysis
     history: tuple[Phase, ...]
+    analysis_artifact: Optional[AnalysisArtifact] = None
     proposal: Optional[dict[str, Any]] = None
     executions: tuple[ExecutionResult, ...] = ()
+    candidate_paths: tuple[Path, ...] = ()
     report_path: Optional[Path] = None
     reason: str = ""
 
@@ -181,8 +207,14 @@ class FlowResult:
             "retries": self.state.retries,
             "errors": [e.value for e in self.state.errors],
             "history": [p.value for p in self.history],
+            "analysis_artifact": (
+                self.analysis_artifact.model_dump(mode="json")
+                if self.analysis_artifact is not None
+                else None
+            ),
             "proposal": self.proposal,
             "executions": [asdict(e) for e in self.executions],
+            "candidate_paths": [str(path) for path in self.candidate_paths],
             "report_path": str(self.report_path) if self.report_path else None,
             "reason": self.reason,
         }
@@ -207,12 +239,21 @@ def run_flow(
     budget: Optional[FlowBudget] = None,
     model: Optional[Model] = None,
     analyzer_model: Optional[Model] = None,
+    approved_modifications: Optional[Iterable[str]] = None,
     confirm: Optional[Callable[[Analysis], bool]] = None,
     execute: Optional[Callable[[Analysis], ExecutionResult]] = None,
     build_analysis: Optional[Callable[[Analysis], AnalysisArtifact]] = None,
+    stub: bool = False,
 ) -> FlowResult:
-    """按状态机跑完整闭环；``confirm`` 是全流程唯一的确认点（``auto_yes`` 直接放行）。"""
+    """Run the controlled loop; ``execute`` remains an explicit test hook."""
     analysis = analyze(project, requirement)
+    approved = tuple(
+        dict.fromkeys(
+            str(target).strip()
+            for target in (approved_modifications or ())
+            if str(target).strip()
+        )
+    )
     state = FlowState(budget=budget or FlowBudget())
     history: list[Phase] = [state.phase]
 
@@ -226,7 +267,10 @@ def run_flow(
         artifact = build_analysis(analysis)
     else:
         artifact, failure = _analyze_with_agent(
-            analysis, model=analyzer_model, max_turns=state.budget.max_turns
+            analysis,
+            model=analyzer_model,
+            max_turns=state.budget.max_turns,
+            approved_modifications=approved,
         )
         if artifact is None:
             state = step(state, ErrorClass.AGENT_DEGRADED)
@@ -238,14 +282,21 @@ def run_flow(
                     reason=failure,
                 )
             )
+    # The model is not an authorization source; keep only the external list.
+    artifact = artifact.model_copy(update={"approved_modifications": list(approved)})
     _write_analysis_artifact(analysis, artifact)
-    violations = validate_analysis(artifact)
+    violations = validate_analysis(
+        artifact,
+        known_cases={case.name: _case_target(case) for case in analysis.cases},
+        approved_modifications=approved,
+    )
     if violations:
         return _write_report(
             FlowResult(
                 state=state,
                 analysis=analysis,
                 history=tuple(history),
+                analysis_artifact=artifact,
                 reason="analysis contract violations: " + "; ".join(violations),
             )
         )
@@ -253,7 +304,12 @@ def run_flow(
     if not (auto_yes or decide(analysis)):
         state = step(state, FlowEvent.REJECT)
         return _write_report(
-            FlowResult(state=state, analysis=analysis, history=tuple(history))
+            FlowResult(
+                state=state,
+                analysis=analysis,
+                history=tuple(history),
+                analysis_artifact=artifact,
+            )
         )
     state = step(state, FlowEvent.CONFIRM)
 
@@ -262,19 +318,33 @@ def run_flow(
         "strong",
         default_mock_text=json.dumps(_offline_proposal(), ensure_ascii=False),
     )
-    runner = execute or _run_project_suite
+    use_stub = bool(stub) or _env_flag("LLMOFF")
     executions: list[ExecutionResult] = []
     proposal: Optional[dict[str, Any]] = None
+    candidate_paths: list[Path] = []
+    current_candidate: Optional[_CandidateBundle] = None
     prior_failures: tuple[str, ...] = ()
     prior_summary = ""
     reason = ""
+
+    def default_runner(_analysis: Analysis) -> ExecutionResult:
+        if current_candidate is None:
+            raise RuntimeError("candidate is not materialized before EXECUTE")
+        return _run_candidate_suite(current_candidate, stub=use_stub)
+
+    runner = execute or default_runner
 
     while state.phase in (Phase.AUTHOR, Phase.EXECUTE):
         if state.phase is Phase.AUTHOR:
             try:
                 res = AgentLoopRunner(default_max_turns=state.budget.max_turns).run_author(
                     ctx,
-                    _author_prompt(analysis, prior_failures, prior_summary),
+                    _author_prompt(
+                        analysis,
+                        prior_failures,
+                        prior_summary,
+                        artifact,
+                    ),
                     max_turns=state.budget.max_turns,
                     model=author_model,
                 )
@@ -285,8 +355,10 @@ def run_flow(
                         state=state,
                         analysis=analysis,
                         history=tuple(history),
+                        analysis_artifact=artifact,
                         proposal=proposal,
                         executions=tuple(executions),
+                        candidate_paths=tuple(candidate_paths),
                         reason=f"model output invalid: {exc}",
                     )
                 )
@@ -302,12 +374,51 @@ def run_flow(
                         state=state,
                         analysis=analysis,
                         history=tuple(history),
+                        analysis_artifact=artifact,
                         proposal=proposal,
                         executions=tuple(executions),
+                        candidate_paths=tuple(candidate_paths),
                         reason=res.degraded_reason or res.status,
                     )
                 )
-            proposal = res.output
+            try:
+                candidate_proposal = _proposal_dict(res.output)
+                attempt = len(executions) + 1
+                current_candidate = _materialize_candidate(
+                    analysis,
+                    candidate_proposal,
+                    attempt=attempt,
+                )
+                proposal = candidate_proposal
+            except (OSError, ValueError, yaml.YAMLError) as exc:
+                rejected_path: Optional[Path] = None
+                try:
+                    rejected_path = _write_candidate_rejection(
+                        analysis,
+                        attempt=len(executions) + 1,
+                        error=exc,
+                    )
+                except OSError:
+                    # Preserve the original contract failure if the evidence directory
+                    # itself cannot be written.
+                    pass
+                rejected_paths = list(candidate_paths)
+                if rejected_path is not None:
+                    rejected_paths.append(rejected_path)
+                state = step(state, ErrorClass.ARCH_VIOLATION)
+                return _write_report(
+                    FlowResult(
+                        state=state,
+                        analysis=analysis,
+                        history=tuple(history),
+                        analysis_artifact=artifact,
+                        proposal=proposal,
+                        executions=tuple(executions),
+                        candidate_paths=tuple(rejected_paths),
+                        reason=f"candidate contract violation: {_redact_candidate_error(exc)}",
+                    )
+                )
+            candidate_paths.append(current_candidate.directory)
             state = step(state, FlowEvent.AUTHOR_DONE)
             continue
 
@@ -319,7 +430,7 @@ def run_flow(
             )
         executions.append(execution)
         state = step(state, FlowEvent.EXECUTE_DONE)
-        verified = execution.failed == 0 and execution.passed > 0
+        verified = _execution_verified(execution, require_candidate=execute is None)
         state = step(
             state, FlowEvent.VERIFY_PASSED if verified else ErrorClass.TEST_FAILURE
         )
@@ -345,8 +456,10 @@ def run_flow(
                 state=state,
                 analysis=analysis,
                 history=tuple(history),
+                analysis_artifact=artifact,
                 proposal=proposal,
                 executions=tuple(executions),
+                candidate_paths=tuple(candidate_paths),
             )
         )
     return _write_report(
@@ -354,12 +467,13 @@ def run_flow(
             state=state,
             analysis=analysis,
             history=tuple(history),
+            analysis_artifact=artifact,
             proposal=proposal,
             executions=tuple(executions),
+            candidate_paths=tuple(candidate_paths),
             reason=reason,
         )
     )
-
 
 def _confirm_from_terminal(analysis: Analysis) -> bool:
     """交互式确认：非交互 stdin（EOF / 被捕获）一律视为拒绝。"""
@@ -432,6 +546,7 @@ def _analyze_with_agent(
     *,
     model: Optional[Model] = None,
     max_turns: int = 6,
+    approved_modifications: Iterable[str] = (),
 ) -> tuple[Optional[AnalysisArtifact], str]:
     """用 AnalyzerAgent 生成 ANALYZE 产物；失败返回 ``(None, 原因)``，绝不静默回落。
 
@@ -442,7 +557,11 @@ def _analyze_with_agent(
         "strong", default_mock_text=offline.model_dump_json()
     )
     agent = build_analyzer_agent(agent_model)
-    prompt = build_analysis_prompt(_code_context(analysis), analysis.requirement)
+    prompt = build_analysis_prompt(
+        _code_context(analysis),
+        analysis.requirement,
+        approved_modifications=approved_modifications,
+    )
     try:
         res = AgentLoopRunner(default_max_turns=max_turns).run_sync(
             agent,
@@ -485,8 +604,13 @@ def _build_verification_artifact(
         evidence={
             "snapshot_id": analysis.snapshot_id,
             "attempt": attempt,
-            "junit_xml": str(
-                analysis.project_dir / "report" / _REPORT_SUBDIR / "junit.xml"
+            "candidate_count": execution.candidate_count,
+            "collected_count": execution.collected_count,
+            "executed_count": execution.executed_count,
+            "candidate_names": list(execution.candidate_names),
+            "candidate_path": execution.candidate_path,
+            "candidate_execution_verified": _execution_verified(
+                execution, require_candidate=True
             ),
         },
     )
@@ -516,6 +640,7 @@ def _author_prompt(
     analysis: Analysis,
     prior_failures: tuple[str, ...] = (),
     prior_summary: str = "",
+    analysis_artifact: Optional[AnalysisArtifact] = None,
 ) -> str:
     existing = "\n".join(
         f"- {c.name}: {str(c.request.get('method', 'GET')).upper()} {c.request.get('path', '')}"
@@ -524,8 +649,21 @@ def _author_prompt(
     prompt = (
         f"测试需求：{analysis.requirement}\n"
         f"项目现有用例（请勿重复覆盖）：\n{existing}\n"
-        "请基于需求补测用例：路径必须来自接口契约，每条用例至少包含一条响应体/业务断言，"
-        "未确认的业务规则写入 modeling_notes。"
+        + (
+            "AnalyzerAgent 交接分析（必须遵守）：\n"
+            + json.dumps(
+                analysis_artifact.model_dump(mode="json"),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n"
+            if analysis_artifact is not None
+            else ""
+        )
+        + (
+            "请基于需求补测用例：路径必须来自接口契约，每条用例至少包含一条响应体/业务断言，"
+            "未确认的业务规则写入 modeling_notes；不得修改项目正式 data/ 下的已有用例。"
+        )
     )
     if not prior_summary and not prior_failures:
         return prompt
@@ -540,14 +678,245 @@ def _offline_proposal() -> dict[str, Any]:
         "method": "GET",
         "path": "/",
         "request": {"method": "GET", "path": "/"},
-        "assert_": {"status_code": 200, "jsonpath": {"$.code": 0}},
+        "assert_": {"status_code": 200, "jsonpath": {"code": 0}},
         "tags": [],
         "modeling_notes": ["LLMOFF 离线确定性兜底，未生成新用例，需人工补测"],
     }
 
 
+
+_SECRET_PATTERNS = (
+    re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]{16,}", re.IGNORECASE),
+    re.compile(r"\bsk-[A-Za-z0-9]{16,}\b"),
+    re.compile(
+        r"\b(?:api[_-]?key|secret[_-]?key|password|token)\s*[:=]\s*['\"]?"
+        r"[A-Za-z0-9._~+/=-]{10,}",
+        re.IGNORECASE,
+    ),
+)
+_HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+
+
+def _env_flag(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _proposal_dict(output: Any) -> dict[str, Any]:
+    """Convert structured AuthorAgent output to a plain mapping without trusting it."""
+    if hasattr(output, "model_dump"):
+        output = output.model_dump(mode="json")
+    if not isinstance(output, Mapping):
+        raise ValueError("AuthorAgent output must be an object")
+    return dict(output)
+
+
+def _candidate_directory(analysis: Analysis, attempt: int) -> Path:
+    """Return the isolated directory for one AUTHOR attempt."""
+    candidate_root = _artifact_path(analysis, "candidates")
+    candidate_dir = candidate_root / f"attempt-{attempt}"
+    _assert_within(candidate_dir, candidate_root)
+    return candidate_dir
+
+
+def _prepare_candidate_directory(analysis: Analysis, attempt: int) -> Path:
+    """Create an attempt directory and remove only its known stale artifacts."""
+    candidate_dir = _candidate_directory(analysis, attempt)
+    candidate_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("case.yaml", "manifest.json"):
+        artifact = candidate_dir / name
+        _assert_within(artifact, candidate_dir)
+        if artifact.is_file() or artifact.is_symlink():
+            artifact.unlink()
+    return candidate_dir
+
+
+def _redact_candidate_error(value: Any) -> str:
+    """Keep candidate failure evidence useful without echoing credential material."""
+    text = str(value)
+    for pattern in _SECRET_PATTERNS:
+        text = pattern.sub("[REDACTED]", text)
+    return text[:1000]
+
+
+def _write_candidate_rejection(
+    analysis: Analysis,
+    *,
+    attempt: int,
+    error: BaseException,
+) -> Path:
+    """Leave a safe rejection manifest for an AUTHOR output that failed validation."""
+    candidate_dir = _prepare_candidate_directory(analysis, attempt)
+    manifest = {
+        "candidate_count": 0,
+        "case_file": str(candidate_dir / "case.yaml"),
+        "case_names": [],
+        "source": "AuthorAgent",
+        "status": "rejected",
+        "validated": False,
+        "reason": _redact_candidate_error(error),
+    }
+    (candidate_dir / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return candidate_dir
+
+
+def _safe_api_path(value: str) -> str:
+    """Validate an API path and reject absolute URLs and traversal-like segments."""
+    parsed = urlsplit(value)
+    if parsed.scheme or parsed.netloc or not parsed.path.startswith("/"):
+        raise ValueError(f"candidate path must be an API path starting with '/': {value!r}")
+    if any(part == ".." for part in parsed.path.split("/")):
+        raise ValueError("candidate path contains a traversal segment")
+    return value
+
+
+def _assert_within(path: Path, root: Path) -> None:
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError as exc:
+        raise ValueError("candidate output path escapes the report candidates directory") from exc
+
+
+def _candidate_payload(proposal: Mapping[str, Any], existing_names: set[str]) -> dict[str, Any]:
+    name = str(proposal.get("case_name", "")).strip()
+    if not name:
+        raise ValueError("candidate is missing case_name")
+    if name in existing_names:
+        raise ValueError(f"candidate case_name duplicates formal case: {name!r}")
+
+    method = str(proposal.get("method", "")).strip().upper()
+    if method not in _HTTP_METHODS:
+        raise ValueError(f"candidate method is invalid: {method!r}")
+    path = _safe_api_path(str(proposal.get("path", "")).strip())
+
+    request = proposal.get("request", {})
+    if not isinstance(request, Mapping):
+        raise ValueError("candidate request must be an object")
+    assertions = proposal.get("assert_", {})
+    if not isinstance(assertions, Mapping) or not assertions:
+        raise ValueError("candidate must contain assert_ with a body/business assertion")
+
+    payload: dict[str, Any] = {
+        "name": name,
+        "request": {**dict(request), "method": method, "path": path},
+        "assert": dict(assertions),
+        "tags": [str(tag).strip() for tag in (proposal.get("tags") or []) if str(tag).strip()],
+    }
+    notes = proposal.get("modeling_notes")
+    if notes:
+        payload["modeling_notes"] = [str(note) for note in notes]
+    return payload
+
+
+def _materialize_candidate(
+    analysis: Analysis,
+    proposal: Mapping[str, Any],
+    *,
+    attempt: int,
+) -> _CandidateBundle:
+    """Write one isolated candidate and validate it with the normal YAML loader."""
+    candidate_dir = _prepare_candidate_directory(analysis, attempt)
+
+    serialized = json.dumps(dict(proposal), ensure_ascii=False, sort_keys=True, default=str)
+    if any(pattern.search(serialized) for pattern in _SECRET_PATTERNS):
+        raise ValueError("candidate contains a plaintext credential")
+
+    payload = _candidate_payload(proposal, {case.name for case in analysis.cases})
+    case_file = candidate_dir / "case.yaml"
+    _assert_within(case_file, candidate_dir)
+    case_file.write_text(
+        yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    try:
+        cases = tuple(load_cases(case_file))
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        raise ValueError(f"candidate YAML/schema validation failed: {exc}") from exc
+    if len(cases) != 1:
+        raise ValueError(f"candidate loader collected {len(cases)} cases, expected 1")
+    loaded = cases[0]
+    if loaded.name != payload["name"]:
+        raise ValueError("candidate loader changed the case name")
+
+    gate = check_case_mechanical_gate(loaded, required_tags=("assert-valid",))
+    if not gate.passed:
+        raise ValueError("candidate mechanical gate failed: " + "; ".join(gate.reasons))
+
+    manifest = {
+        "candidate_count": 1,
+        "case_file": str(case_file),
+        "case_names": [loaded.name],
+        "source": "AuthorAgent",
+        "validated": True,
+    }
+    (candidate_dir / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return _CandidateBundle(directory=candidate_dir, case_file=case_file, cases=cases)
+
+
+def _run_candidate_suite(bundle: _CandidateBundle, *, stub: bool) -> ExecutionResult:
+    """Execute only the materialized candidate, never the formal data/ suite."""
+    raw: Optional[httpx.Client] = None
+    client: Optional[HTTPClient] = None
+    try:
+        if stub:
+            transport = httpx.MockTransport(
+                lambda _request: httpx.Response(200, json={"code": 0})
+            )
+            raw = httpx.Client(transport=transport, base_url="http://agent-loop.stub")
+            client = HTTPClient("http://agent-loop.stub", client=raw)
+        records = run_cases(list(bundle.cases), client=client)
+    finally:
+        if raw is not None:
+            raw.close()
+
+    passed = sum(record.result == "PASS" for record in records)
+    skipped = sum(record.result == "SKIP" for record in records)
+    failed_records = [record for record in records if record.result not in {"PASS", "SKIP"}]
+    failures = tuple(
+        f"{record.name}: {record.failure_msg}" if record.failure_msg else record.name
+        for record in failed_records
+    )
+    executed = sum(
+        1 for record in records if record.status == "executed" and record.attempts > 0
+    )
+    summary = (
+        f"candidates={len(bundle.cases)}, collected={len(records)}, executed={executed}, "
+        f"{passed} passed, {len(failed_records)} failed, {skipped} skipped"
+    )
+    return ExecutionResult(
+        passed=passed,
+        failed=len(failed_records),
+        skipped=skipped,
+        failures=failures,
+        summary=summary,
+        candidate_count=len(bundle.cases),
+        collected_count=len(records),
+        executed_count=executed,
+        candidate_names=tuple(case.name for case in bundle.cases),
+        candidate_path=str(bundle.case_file),
+    )
+
+
+def _execution_verified(execution: ExecutionResult, *, require_candidate: bool) -> bool:
+    if execution.failed != 0 or execution.passed <= 0:
+        return False
+    if not require_candidate:
+        return True
+    return (
+        execution.candidate_count > 0
+        and execution.collected_count == execution.candidate_count
+        and execution.executed_count > 0
+    )
+
+
 def _run_project_suite(analysis: Analysis) -> ExecutionResult:
-    """默认执行器：以项目 pytest 入口离线跑套件，并保留 JUnit 证据。"""
+    """Legacy helper for callers that still need the project pytest/JUnit runner."""
     junit = analysis.project_dir / "report" / _REPORT_SUBDIR / "junit.xml"
     junit.parent.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(
@@ -648,7 +1017,13 @@ def _emit(result: FlowResult, *, as_json: bool) -> int:
 
 def _cmd_loop(args: argparse.Namespace) -> int:
     try:
-        result = run_flow(args.project, args.requirement, auto_yes=args.yes)
+        result = run_flow(
+            args.project,
+            args.requirement,
+            auto_yes=args.yes,
+            approved_modifications=args.approve_modify,
+            stub=args.stub,
+        )
     except (FileNotFoundError, ValueError) as exc:
         print(f"ah agent loop: {exc}", file=sys.stderr)
         return 2
@@ -664,6 +1039,18 @@ def register_flow(agent_sub: Any) -> None:
     p_loop.add_argument("--requirement", required=True, help="自然语言测试需求。")
     p_loop.add_argument(
         "--yes", action="store_true", help="跳过 ANALYZE 后的人工确认，自动继续。"
+    )
+    p_loop.add_argument(
+        "--approve-modify",
+        action="append",
+        default=[],
+        metavar="METHOD /path",
+        help="外部批准可 MODIFY 的 target；可重复传入，默认不允许模型修改。",
+    )
+    p_loop.add_argument(
+        "--stub",
+        action="store_true",
+        help="只执行 report/agent_flow/candidates 下的候选，并使用本地 HTTP 桩。",
     )
     p_loop.add_argument("--json", action="store_true", help="以 JSON 格式输出 FlowResult。")
     p_loop.set_defaults(func=_cmd_loop)

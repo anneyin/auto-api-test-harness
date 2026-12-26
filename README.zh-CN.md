@@ -313,6 +313,8 @@ LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent rca demo --snapshot snap-1 --js
 LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent heal demo users_single --json
 ```
 
+`ah agent loop <project> --requirement ... [--yes] [--stub]` 会按 `ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE` 运行。AUTHOR 产物会先写入 `report/agent_flow/candidates/attempt-N/`，再用正常 YAML loader 和断言机械门禁校验；EXECUTE 默认只执行候选，不直接跑正式 `data/` 套件，也不会自动晋级覆盖正式用例。离线验收使用 `--stub`；设置 `LLMOFF=1` 时 AgentFlow 也会自动走本地桩。`flow.json` 的 `executions` 会记录 `candidate_count`、`collected_count`、`executed_count`、`candidate_names` 和 `candidate_path`，用于防止原有套件通过但候选未执行的假绿；被拒绝的候选会在对应 attempt 目录留下不含凭证的 `manifest.json`。
+
 ### 可选 Laya 决策前置层
 
 为意图、数据、断言、失败分类、质量门控和停止判断等环节提供分流信号。默认关闭，接入需单独配置 Laya 后端。

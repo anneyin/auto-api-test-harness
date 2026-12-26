@@ -91,7 +91,12 @@ def _analysis_artifact() -> AnalysisArtifact:
                 existing="list-orders",
             ),
             StepPlan(step=2, target="GET /orders?limit=1", action=CaseAction.NEW, note="边界"),
-            StepPlan(step=3, target="GET /orders?limit=0", action=CaseAction.MODIFY),
+            StepPlan(
+                step=3,
+                target="GET /orders?limit=0",
+                action=CaseAction.MODIFY,
+                existing="list-orders",
+            ),
         ],
         reuse_plan={"REUSE": ["list-orders"], "NEW": ["GET /orders?limit=1"]},
         code_context="- list-orders: GET /orders",
@@ -139,13 +144,20 @@ def test_render_verification_md_contains_all_sections():
 
 
 def test_validate_analysis_flags_empty_steps_and_unauthorized_modify():
-    assert validate_analysis(_analysis_artifact()) == []
+    assert validate_analysis(
+        _analysis_artifact(),
+        known_cases={"list-orders": "GET /orders"},
+        approved_modifications=["GET /orders?limit=0"],
+    ) == []
 
     empty = _analysis_artifact().model_copy(update={"steps": []})
     assert any("steps" in violation for violation in validate_analysis(empty))
 
     unauthorized = _analysis_artifact().model_copy(update={"approved_modifications": []})
-    violations = validate_analysis(unauthorized)
+    violations = validate_analysis(
+        unauthorized,
+        known_cases={"list-orders": "GET /orders"},
+    )
     assert len(violations) == 1
     assert "MODIFY" in violations[0] and "approved_modifications" in violations[0]
 

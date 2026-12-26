@@ -11,6 +11,7 @@ ANALYZE 与 VERIFY 两个阶段各产出一份固定格式的文件，下一个�
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from enum import Enum
 from typing import Any, Literal, Optional
 
@@ -140,16 +141,58 @@ def render_verification_md(artifact: VerificationArtifact) -> str:
     return "\n".join(lines) + "\n"
 
 
-def validate_analysis(artifact: AnalysisArtifact) -> list[str]:
-    """返回违规描述列表；空列表表示可以进入 AUTHOR。"""
+def validate_analysis(
+    artifact: AnalysisArtifact,
+    *,
+    known_cases: Optional[Mapping[str, str]] = None,
+    approved_modifications: Optional[Iterable[str]] = None,
+) -> list[str]:
+    """返回违规描述列表；空列表表示可以进入 AUTHOR。
+
+    ``approved_modifications`` 必须来自流程外部（CLI/人工审批），不能信任
+    ``AnalysisArtifact.approved_modifications`` 这个模型输出字段。``known_cases``
+    是 ``{case_name: METHOD /path}`` 的项目快照，用来阻止 Analyzer 凭空引用
+    不存在的现有用例。
+    """
     violations: list[str] = []
     if not artifact.steps:
         violations.append("steps 为空：分析至少要给出一个步骤计划")
-    approved = set(artifact.approved_modifications)
+    approved = {
+        str(target).strip()
+        for target in (approved_modifications or ())
+        if str(target).strip()
+    }
+    known = dict(known_cases or {})
+    methods = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
     for plan in artifact.steps:
+        target = plan.target.strip()
+        if plan.action is not CaseAction.NEW:
+            parts = target.split(maxsplit=1)
+            if (
+                len(parts) != 2
+                or parts[0].upper() not in methods
+                or not parts[1].startswith("/")
+            ):
+                violations.append(
+                    f"step {plan.step} 的 target 无效：应为 METHOD /path，实际为 {plan.target!r}"
+                )
+        if plan.action in {CaseAction.REUSE, CaseAction.EXTEND, CaseAction.MODIFY}:
+            if not plan.existing:
+                violations.append(
+                    f"step {plan.step} 的 {plan.action.value} 缺少 existing 用例引用"
+                )
+            elif known and plan.existing not in known:
+                violations.append(
+                    f"step {plan.step} 引用了不存在的现有用例 {plan.existing!r}"
+                )
         if plan.action is CaseAction.MODIFY and plan.target not in approved:
             violations.append(
-                f"step {plan.step} 对 {plan.target} 的 MODIFY 未出现在 approved_modifications"
+                f"step {plan.step} 对 {plan.target} 的 MODIFY 未获得外部授权"
+                "（approved_modifications）"
+            )
+        if plan.action is CaseAction.MODIFY and plan.target in set(artifact.rejected_modifications):
+            violations.append(
+                f"step {plan.step} 对 {plan.target} 同时出现在 rejected_modifications"
             )
     return violations
 

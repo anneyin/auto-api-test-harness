@@ -132,6 +132,7 @@ def test_analyzer_agent_output_marks_all_four_actions(tmp_path):
         analyzer_model=analyzer_model,
         confirm=lambda _analysis: True,
         execute=lambda _analysis: ExecutionResult(passed=1, summary="1 passed"),
+        approved_modifications=["GET /orders?limit=0"],
     )
 
     assert len(analyzer_model.calls) == 1
@@ -141,6 +142,10 @@ def test_analyzer_agent_output_marks_all_four_actions(tmp_path):
         assert action in analysis_md
     assert "GET /orders?limit=0" in analysis_md
     assert "limit 下限未确认" in analysis_md
+    assert author_model.calls
+    author_input = str(author_model.calls[0]["input"])
+    assert "AnalyzerAgent 交接分析" in author_input
+    assert "limit 下限未确认" in author_input
 
 
 def test_analyzer_violating_artifact_stops_at_await_confirm(tmp_path):

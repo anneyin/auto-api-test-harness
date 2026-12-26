@@ -43,11 +43,11 @@ LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent loop demo --requirement "给商
 ```
 
 ```text
-[ah agent loop] phase=DONE retries=0 errors=0 project=demo proposal=llm-off-placeholder execution=4 passed/0 failed/0 skipped
+[ah agent loop] phase=DONE retries=0 errors=0 project=demo proposal=llm-off-placeholder execution=1 passed/0 failed/0 skipped
 report: projects\demo\report\agent_flow\flow.json
 ```
 
-退出码 0，产物落在 `projects/demo/report/agent_flow/`。
+退出码 0，产物落在 `projects/demo/report/agent_flow/`；生成的候选只写入 `candidates/attempt-1/`，不会自动覆盖正式 `data/`。
 
 ### 1. 状态机走完了七段
 
@@ -378,7 +378,7 @@ LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent rca demo --snapshot snap-1 --js
 LLMOFF=1 AH_LOCAL_OBS=0 uv run --locked ah agent heal demo users_single --json
 ```
 
-`ah agent loop <project> --requirement ... [--yes]` drives the explicit flow state machine (ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE) and exits `0` on DONE, `2` when the single post-ANALYZE confirmation is declined (including non-interactive stdin), `3` when it aborts with errors (non-retryable error class or retry budget exceeded).
+`ah agent loop <project> --requirement ... [--yes] [--stub]` drives the explicit flow state machine (ANALYZE → AWAIT_CONFIRM → AUTHOR → EXECUTE → VERIFY → REPORT → DONE). AUTHOR output is materialized under `report/agent_flow/candidates/attempt-N/`, validated by the normal YAML loader and mechanical assertion gate, and the default EXECUTE phase runs that candidate instead of the formal `data/` suite. Use `--stub` (or `LLMOFF=1` for hermetic offline runs) to avoid real HTTP. Candidates are not promoted to `data/` automatically; each execution records the candidate case path, and rejected outputs leave a credential-redacted `manifest.json` in their attempt directory. It exits `0` on DONE, `2` when the single post-ANALYZE confirmation is declined (including non-interactive stdin), and `3` when it aborts with errors (non-retryable error class or retry budget exceeded).
 
 ### Optional Laya decision gate
 
